@@ -36,7 +36,7 @@ ARG DRCALC_VERSION=0.1.0
 COPY --from=rsgain /tmp/rsgain-runtime-pkgs /tmp/rsgain-runtime-pkgs
 # the libraries of rsgain
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        curl ca-certificates $(cat /tmp/rsgain-runtime-pkgs) \
+        curl ca-certificates libchromaprint-tools $(cat /tmp/rsgain-runtime-pkgs) \
     && rm -rf /var/lib/apt/lists/* /tmp/rsgain-runtime-pkgs
 COPY --from=rsgain /tmp/rsgain-build/rsgain /usr/local/bin/rsgain
 COPY --from=fpscan /out/bin/fpscan /usr/local/bin/fpscan

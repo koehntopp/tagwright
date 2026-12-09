@@ -44,6 +44,7 @@ from library.template import default as default_template
 from library.template import validate as validate_template
 from library.watcher import Library
 from library.watcher import Settings as LibrarySettings
+from pipeline import acoustid as acoustid_api
 from pipeline import artwork, layout, logconfig, lrclib
 from pipeline import discogs as discogs_api
 from pipeline import musicbrainz as mb_api
@@ -53,11 +54,11 @@ from pipeline.credits import clean_artist, legacy_keys, lost_required, track_tag
 from pipeline.fixtags import DISCOGS_TAG_PREFIXES, artist_names, fix_album
 from pipeline.http import ApiError
 from pipeline.layout import album_dirs, flacs, is_disc_dir
-from pipeline.naming import bliss_album, rename_files
+from pipeline.naming import bliss_album, bliss_name, rename_files
 from pipeline.positions import DISC_HEADING, Positions
 from pipeline.run import only_steps, run_album
 from pipeline.tagio import Tags, channels_from_title, tag, upper_tags
-from pipeline.tools import Context, Stopped
+from pipeline.tools import Context, StepError, Stopped
 
 
 def env_path(name: str) -> Path:
@@ -77,7 +78,7 @@ DATA = env_path('DATA_DIR')  # settings.json, library.db, the MusicBrainz cache
 SETTINGS_FILE = DATA / 'settings.json'
 log = logging.getLogger('app')  # the program's own lines (ADR 0064)
 applog = log  # the same logger, for functions that have a local list called `log`
-KEYS = ('discogs_api_key',)
+KEYS = ('discogs_api_key', 'acoustid_api_key')
 settings: dict = {}
 if SETTINGS_FILE.is_file():
 	settings = json.loads(SETTINGS_FILE.read_text())
@@ -1118,6 +1119,77 @@ def worker(paths: list[Path], ctx: Context, only: str = '') -> None:
 		)
 
 
+@app.post('/api/acoustid/identify')
+def acoustid_identify(body: dict) -> dict:
+	"""Identify one album folder through AcoustID + MusicBrainz; returns the plan, writes nothing (ADR 0122)."""
+	path = safe(str(body.get('path', '')))
+	files = flacs(path)
+	if not files:
+		raise HTTPException(422, f'no audio files in {path.name}')
+	try:
+		return acoustid_api.build_plan(path, files, INGEST if in_library(path) else ROOT)
+	except ApiError as e:
+		raise HTTPException(e.status, e.message) from e
+	except StepError as e:
+		raise HTTPException(502, str(e)) from e
+
+
+@app.post('/api/plan/apply')
+def plan_apply(body: dict) -> dict:
+	"""Apply a reviewed identify plan: dry-run unless {apply: true}; every outcome is journalled (ADR 0122)."""
+	plan = body.get('plan')
+	if not isinstance(plan, dict) or plan.get('kind') != 'tagwright-plan':
+		raise HTTPException(400, 'not a tagwright-plan')
+	if job['state'] == 'running':
+		raise HTTPException(409, 'a job is already running')
+	return acoustid_api.apply_plan(
+		plan, (ROOT, INGEST), apply=bool(body.get('apply')), journal_path=DATA / 'journal.jsonl'
+	)
+
+
+@app.get('/api/organize/scan')
+def organize_scan(path: str = '') -> dict:
+	"""Albums under `path` (default: the staging folder) that are not in the organized layout:
+	unidentified (no album artist/album in the tags), misplaced, or misnamed (ADR 0122)."""
+	base = safe(path) if path else ROOT
+	if in_library(base):
+		base = INGEST
+	albums = []
+	for album in album_dirs(base):
+		files = flacs(album)
+		if not files:
+			continue
+		problems: list[str] = []
+		expect_album = ''
+		for f in files:
+			tags = upper_tags(open_audio(f))
+			if not expect_album:
+				expect_album = bliss_album(tags)
+			name = bliss_name(tags)
+			if name is None:
+				if 'unidentified: title, track or disc number missing' not in problems:
+					problems.append('unidentified: title, track or disc number missing')
+			elif Path(name).stem + f.suffix.lower() != f.name:
+				if 'misnamed files' not in problems:
+					problems.append('misnamed files')
+		if not expect_album:
+			problems.append('unidentified: album artist or album missing')
+		else:
+			rel = album.relative_to(base).as_posix()
+			if rel != expect_album:
+				problems.append(f'misplaced: {rel} is not {expect_album}')
+		if problems:
+			albums.append(
+				{
+					'path': str(album),
+					'relative': album.relative_to(base).as_posix(),
+					'files': len(files),
+					'problems': problems,
+				}
+			)
+	return {'base': str(base), 'albums': albums, 'count': len(albums)}
+
+
 @app.post('/api/run')
 def run(body: dict) -> dict:
 	"""Body: {path} for one album or {paths: [...]} for a queue (the UI starts one album at a time); an optional
@@ -1591,6 +1663,9 @@ raw_releases: dict[
 
 
 discogs_api.configure(lambda: settings.get('discogs_api_key', ''))
+acoustid_api.configure(
+	lambda: os.environ.get('ACOUSTID_API_KEY', '') or settings.get('acoustid_api_key', '')
+)
 
 
 def discogs(path: str, **params: str | int) -> dict:

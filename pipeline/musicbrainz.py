@@ -44,7 +44,10 @@ def get(path: str, **params: str | int) -> dict:
 def fetch_release(mbid: str) -> dict | None:
 	"""The raw release JSON, or None when MusicBrainz could not be asked (never 'no language')."""
 	try:
-		return get(f'/release/{mbid}', inc='recordings+recording-level-rels+work-rels')
+		return get(
+			f'/release/{mbid}',
+			inc='recordings+recording-level-rels+work-rels+artists+release-groups',
+		)
 	except ApiError as e:
 		log.warning('MusicBrainz lookup failed for %s: %s', mbid, e.message)
 		return None
@@ -75,6 +78,7 @@ def parse_release(data: dict) -> dict:
 					'disc': medium.get('position', 1),
 					'position': track.get('position', 0),
 					'title': track.get('title', ''),
+					'recording': (track.get('recording') or {}).get('id', ''),
 					'languages': work_languages(track.get('recording') or {}),
 				}
 			)

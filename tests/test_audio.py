@@ -19,7 +19,9 @@ from .conftest import MakeFlac
 		('A.MP3', True),
 		('cover.jpg', False),
 		('flac', False),
-		('a.ogg', False),
+		('a.ogg', True),
+		('a.m4a', True),
+		('a.opus', True),
 	],
 )
 def test_is_audio_goes_by_the_extension(name: str, expected: bool) -> None:
