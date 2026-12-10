@@ -128,9 +128,9 @@ function AssignTable({ rel, files, twice, upd, numbers, ovr, setOvr }: { rel: an
 	const setO = (key: string, o: Ovr | null) => { const n = { ...ovr }; o ? (n[key] = o) : delete n[key]; setOvr(n) }
 	const lastAssigned = (k: number) => files.slice(0, k).some(f => f.rel !== null)
 	return (
-		<table className="w-full table-fixed text-sm">
-			<thead><tr className="text-left text-xs text-slate-500"><th>File and title</th><th className="w-16">Disc</th><th className="w-16">Track</th><th className="w-72">Release track</th><th className="w-20" /></tr></thead>
-			<tbody>
+		<table className="w-full table-fixed text-sm max-sm:block">
+			<thead className="max-sm:hidden"><tr className="text-left text-xs text-slate-500"><th>File and title</th><th className="w-16">Disc</th><th className="w-16">Track</th><th className="w-72">Release track</th><th className="w-20" /></tr></thead>
+			<tbody className="max-sm:block">
 				{files.map((f, k) => {
 					const run = runAt(k), o = run ? ovr[run.key] : undefined
 					const bar = run && (run.inside || multi || run.relSub || o?.text)
@@ -145,25 +145,26 @@ function AssignTable({ rel, files, twice, upd, numbers, ovr, setOvr }: { rel: an
 							onRemove={run.inside ? () => (o?.split ? setO(run.key, null) : setO(run.key, { ...o, merge: true })) : undefined} />
 					)}
 					{numbers && f.rel !== null && !run && lastAssigned(k) && <DividerGap cols={5} onAdd={() => { setO(f.file, { split: true, text: '' }); setEditing(f.file) }} />}
-					<tr className="border-t">
-						<td className="py-1 pr-3">
+					<tr className="border-t max-sm:block max-sm:py-2">
+						<td className="py-1 pr-3 max-sm:block max-sm:pr-0">
 							<div className="mb-0.5 truncate text-xs text-slate-400" title={f.file}>File: {f.file} · {mmss(f.duration)}</div>
 							{numbers && f.rel !== null ? (
 								<>
 									<div className="flex items-center gap-2">
-										<Input className="h-7 border-sky-300 bg-sky-50 text-sm" aria-label="New title" title="New title from the release; editable" value={f.nt ?? importTitle(rel.tracks[f.rel])} onChange={e => upd(k, { nt: e.target.value })} />
+										<Input className="h-9 min-w-0 flex-1 border-sky-300 bg-sky-50 text-sm sm:h-7" aria-label="New title" title="New title from the release; editable" value={f.nt ?? importTitle(rel.tracks[f.rel])} onChange={e => upd(k, { nt: e.target.value })} />
 										<ChannelBadge n={f.channels} />
 									</div>
 									<div className="mt-0.5 flex items-center text-xs text-slate-400"><span className="truncate">Was: {f.title}</span><CopyBtn text={f.title} title="Copy the old title" /></div>
 								</>
 							) : (
-								<div className="flex items-center gap-2"><span className="max-w-xs truncate text-slate-400" title={f.file}>{f.title}</span><ChannelBadge n={f.channels} /></div>
+								<div className="flex items-center gap-2"><span className="min-w-0 flex-1 truncate text-slate-400" title={f.file}>{f.title}</span><ChannelBadge n={f.channels} /></div>
 							)}
 						</td>
-						<td>{f.rel !== null && <Input type="text" inputMode="numeric" pattern="[0-9]*" disabled={!numbers} aria-label="Disc" className={`h-7 w-14 text-xs ${numbers ? '' : 'bg-slate-50 text-slate-400'}`} value={f.d ?? f.ad} onFocus={e => e.target.select()} onChange={e => upd(k, { d: e.target.value.replace(/\D/g, '') })} />}</td>
-						<td>{f.rel !== null && <Input type="text" inputMode="numeric" pattern="[0-9]*" disabled={!numbers} aria-label="Track" className={`h-7 w-14 text-xs ${numbers ? '' : 'bg-slate-50 text-slate-400'}`} value={f.t ?? f.at} onFocus={e => e.target.select()} onChange={e => upd(k, { t: e.target.value.replace(/\D/g, '') })} />}</td>
-						<td>
-							<select className={`h-8 w-full rounded-md border bg-white px-2 text-sm ${twice.has(f.file) ? 'border-rose-500' : ''}`} value={f.rel ?? ''} onChange={e => upd(k, { rel: e.target.value === '' ? null : +e.target.value, conf: 1, d: null, t: null, nt: undefined })}>
+						<td className="max-sm:block max-sm:py-0.5"><span className="mr-2 text-xs text-slate-500 sm:hidden">Disc</span>{f.rel !== null && <Input type="text" inputMode="numeric" pattern="[0-9]*" disabled={!numbers} aria-label="Disc" className={`h-9 w-14 text-xs sm:h-7 ${numbers ? '' : 'bg-slate-50 text-slate-400'}`} value={f.d ?? f.ad} onFocus={e => e.target.select()} onChange={e => upd(k, { d: e.target.value.replace(/\D/g, '') })} />}</td>
+						<td className="max-sm:block max-sm:py-0.5"><span className="mr-2 text-xs text-slate-500 sm:hidden">Track</span>{f.rel !== null && <Input type="text" inputMode="numeric" pattern="[0-9]*" disabled={!numbers} aria-label="Track" className={`h-9 w-14 text-xs sm:h-7 ${numbers ? '' : 'bg-slate-50 text-slate-400'}`} value={f.t ?? f.at} onFocus={e => e.target.select()} onChange={e => upd(k, { t: e.target.value.replace(/\D/g, '') })} />}</td>
+						<td className="max-sm:block max-sm:py-1">
+							<label className="mb-1 block text-xs text-slate-500 sm:hidden">Release track</label>
+							<select className={`h-10 w-full rounded-md border bg-white px-2 text-sm sm:h-8 ${twice.has(f.file) ? 'border-rose-500' : ''}`} value={f.rel ?? ''} onChange={e => upd(k, { rel: e.target.value === '' ? null : +e.target.value, conf: 1, d: null, t: null, nt: undefined })}>
 								<option value="">Skip (leave as is)</option>
 								{trackGroups(rel).map(g => {
 									const opts = g.tracks.map((t: any) => <option key={t.i} value={t.i}>{t.part_of ? '\u00a0\u00a0\u21b3' : (t.position || t.i + 1)}  {t.title}{t.duration ? ` (${mmss(t.duration)})` : ''}{t.channels ? ` · ${channelLabel(t.channels)}` : ''}</option>)
@@ -171,7 +172,7 @@ function AssignTable({ rel, files, twice, upd, numbers, ovr, setOvr }: { rel: an
 								})}
 							</select>
 						</td>
-						<td className="pl-2 pr-3 text-right">{f.rel === null ? <Badge variant="secondary">skip</Badge> : f.conf >= 0.6 ? <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100">match</Badge> : <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">check</Badge>}</td>
+						<td className="pl-2 pr-3 text-right max-sm:block max-sm:py-0.5 max-sm:text-left">{f.rel === null ? <Badge variant="secondary">skip</Badge> : f.conf >= 0.6 ? <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100">match</Badge> : <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">check</Badge>}</td>
 					</tr>
 					</Fragment>
 					)
@@ -264,7 +265,7 @@ export function DiscogsDialog({ a, onClose, done }: { a: Album | null; onClose: 
 			<div className={`mt-4 max-h-[60vh] overflow-y-auto ${busy ? 'pointer-events-none opacity-50' : ''}`}>
 				{rel ? (
 					<>
-						<div className="mb-3 flex items-center gap-3 text-sm"><div className="min-w-0 flex-1"><span className="font-medium">{rel.artist} - {rel.title}</span> <span className="text-slate-500">{rel.year} · {rel.tracks.length} tracks on release · {files.length} files</span></div><SortButton onClick={() => setFiles(byNumbers(files))} /><TitlesCheck on={titles} set={setTitles} /></div>
+						<div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm"><div className="min-w-0 flex-1 basis-full sm:basis-auto"><span className="font-medium">{rel.artist} - {rel.title}</span> <span className="text-slate-500">{rel.year} · {rel.tracks.length} tracks on release · {files.length} files</span></div><SortButton onClick={() => setFiles(byNumbers(files))} /><TitlesCheck on={titles} set={setTitles} /></div>
 						<AssignTable rel={rel} files={files} twice={twice} upd={upd} numbers={titles} ovr={ovr} setOvr={setOvr} />
 						<TitlesHint on={titles} />
 						<div className="mt-3 text-xs text-slate-500">Always written from Discogs: DISCOGS_RELEASE_ID, ALBUMARTIST, ALBUM, CATALOGNUMBER, ALBUM_FORMAT (each unless its _OVERRIDE tag is set), COMPOSER, PRODUCER, ENGINEER, the other credit tags and the DISCOGS_* tags.<br />Written only where a file has none: a cover, and ARTIST while “Import song titles” is off.</div>

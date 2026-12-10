@@ -167,6 +167,7 @@ Kept for the reasoning behind earlier decisions. Do not follow them; the ADR nam
 | artwork types, cover fields, embedded vs folder images | 0090, 0092, 0096 (paste), 0098 (per disc, cover files), 0099 (box cover) |
 | cover files created on a move | 0091, 0011, 0037 |
 | fingerprint length | 0025 |
+| mobile layout (inspector overlay, flexible header) | 0123 |
 | parallel tag writes by pipeline scripts (lost tags), step order and concurrency in `nzbfix` | 0032, 0033 |
 | dynamic-range tag names | 0005, 0027 |
 | ReplayGain skip | 0028 |

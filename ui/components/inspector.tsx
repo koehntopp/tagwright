@@ -272,7 +272,7 @@ function NoteBox({ tone, label, action, children }: { tone: keyof typeof TONES; 
 	const Icon = tone === 'error' ? OctagonX : TriangleAlert
 	return (
 		<div className={`flex items-start gap-3 rounded-xl border px-3 py-1.5 text-[13px] ${box}`}>
-			<div className={`flex w-32 shrink-0 items-center gap-1.5 text-xs font-medium uppercase leading-5 tracking-wider ${head}`}><Icon className="size-3.5 shrink-0" />{label}</div>
+			<div className={`flex w-24 shrink-0 items-center gap-1.5 text-xs font-medium uppercase leading-5 tracking-wider sm:w-32 ${head}`}><Icon className="size-3.5 shrink-0" />{label}</div>
 			<div className="min-w-0 flex-1 space-y-0.5 leading-5">{children}</div>
 			{action || null}
 		</div>
@@ -382,7 +382,7 @@ export function Inspector(p: Props) {
 					</div>
 			</div>
 			{(covers.discs?.length ?? 0) > 1 && <DiscSwitch discs={covers.discs ?? []} disc={p.coverDisc} choose={p.setCoverDisc} />}
-			<div className="grid grid-cols-4 gap-2">
+			<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
 				<CoverField kind="front" label={box ? 'Box Cover' : 'Front Cover'} items={box ? covers.box ?? [] : covers.front}
 					fallback={boxStandIn ? boxStandIn.url : !box && p.coverDisc === undefined && !covers.front.length && a.cover && !a.cover.embedded ? coverUrl(a) : undefined}
 					fallbackSize={boxStandIn ? `${boxStandIn.w}×${boxStandIn.h}` : a.cover ? `${a.cover.w}×${a.cover.h}` : undefined}
@@ -408,10 +408,10 @@ export function Inspector(p: Props) {
 				<CoverField kind="media" label="Media" items={covers.media} busy={!!p.coverBusy}
 					put={(f, i) => p.putCover(f, COVER_TYPE.media, i)} remove={i => p.delArtwork(COVER_TYPE.media, i)} askRemove={() => {}} onEnlarge={url => setBig(url)} />
 			</div>
-			<div className="flex gap-2">
-				<Button className="flex-1 bg-slate-800 text-white hover:bg-slate-700" onClick={() => p.openEditor('album')}>Tag Editor</Button>
-				<Button className={`flex-1 ${running ? 'border-rose-600 bg-rose-600 text-white disabled:opacity-100' : ''}`} variant="outline" disabled={a.status === 'needs' || job.state === 'running'} onClick={() => p.run()}>{running ? 'Running…' : 'Run fixes'}</Button>
-				<Button className="flex-1" variant="outline" disabled={p.inLibrary || a.status !== 'fixed' || a.issues.some(i => i.level === 'ingest') || mbMismatch.length > 0 || job.state === 'running'} title={p.inLibrary ? 'This album is already in the library' : mbMismatch.length ? `${mbMismatch[0]} Fix the release before moving.` : undefined} onClick={p.move}>Move to library</Button>
+			<div className="grid grid-cols-2 gap-2 sm:flex">
+				<Button className="min-h-11 flex-1 bg-slate-800 text-white hover:bg-slate-700 lg:min-h-9" onClick={() => p.openEditor('album')}>Tag Editor</Button>
+				<Button className={`min-h-11 flex-1 lg:min-h-9 ${running ? 'border-rose-600 bg-rose-600 text-white disabled:opacity-100' : ''}`} variant="outline" disabled={a.status === 'needs' || job.state === 'running'} onClick={() => p.run()}>{running ? 'Running…' : 'Run fixes'}</Button>
+				<Button className="col-span-2 min-h-11 flex-1 sm:col-span-1 lg:min-h-9" variant="outline" disabled={p.inLibrary || a.status !== 'fixed' || a.issues.some(i => i.level === 'ingest') || mbMismatch.length > 0 || job.state === 'running'} title={p.inLibrary ? 'This album is already in the library' : mbMismatch.length ? `${mbMismatch[0]} Fix the release before moving.` : undefined} onClick={p.move}>Move to library</Button>
 			</div>
 
 			{a.issues.map(i => (
@@ -461,7 +461,7 @@ export function Inspector(p: Props) {
 					...(versions.length > 0 ? [['In your library', versions.map(v => <span key={v.path} className="block break-words text-xs" title={v.path}>{versionLine(v.album, v.version)}</span>)] as const] : []),
 				] as const).map(([label, lines]) => (
 					<div key={label} className="flex items-baseline gap-3">
-						<div className="w-32 shrink-0 text-xs font-medium uppercase tracking-wider text-slate-500">{label}</div>
+						<div className="w-24 shrink-0 text-xs font-medium uppercase tracking-wider text-slate-500 sm:w-32">{label}</div>
 						<div className="min-w-0 flex-1 space-y-0.5">{lines}</div>
 					</div>
 				))}
@@ -469,11 +469,11 @@ export function Inspector(p: Props) {
 
 			<div>
 				<h4 className="mb-2 text-xs font-medium uppercase tracking-wider text-slate-500">Pipeline</h4>
-				<ol className="grid grid-cols-6 gap-1 text-center text-[11px] leading-tight">
+				<ol className="flex gap-1 overflow-x-auto pb-1 text-center text-[11px] leading-tight [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
 					{a.steps.map((s, i) => {
 						const Icon = STEP_ICON[s.name] ?? Check, busy = spinning(s.name)
 						return (
-							<li key={s.name} title={(s.note ? s.note + ' ' : '') + 'Double-click to run only this step.'} className="relative cursor-pointer select-none" onClick={() => { setStep(stepSel === i ? null : i); setTracksOpen(true) }} onDoubleClick={() => { if ((a.status !== 'needs' || ['Dynamic range', 'ReplayGain', 'Fingerprints'].includes(s.name)) && job.state !== 'running') p.run(s.name) }}>
+							<li key={s.name} title={(s.note ? s.note + ' ' : '') + 'Double-click to run only this step.'} className="relative min-w-[4.5rem] flex-1 cursor-pointer select-none" onClick={() => { setStep(stepSel === i ? null : i); setTracksOpen(true) }} onDoubleClick={() => { if ((a.status !== 'needs' || ['Dynamic range', 'ReplayGain', 'Fingerprints'].includes(s.name)) && job.state !== 'running') p.run(s.name) }}>
 								{i > 0 && <span aria-hidden className="absolute right-1/2 top-[17px] -z-0 h-0.5 w-full bg-slate-200" />}
 								<div className={`relative z-10 mx-auto mb-1 grid size-9 place-items-center rounded-full ${busy ? 'bg-sky-500 text-white ring-2 ring-sky-300' : s.done ? (s.partial ? 'bg-amber-400 text-amber-950' : 'bg-emerald-500 text-white') : `border bg-white text-slate-400 ${s.name === OPTIONAL_STEP ? 'border-dashed' : ''}`}`}>
 									{busy ? <RefreshCw className="size-[18px] animate-spin" /> : <Icon className="size-[18px]" />}
@@ -512,7 +512,7 @@ export function Inspector(p: Props) {
 									{stepSel !== null && (f.checks[stepSel]
 										? <span className={`font-semibold ${f.lyrics === 'txt' && a.steps[stepSel].name === 'Lyrics' ? 'text-amber-500' : 'text-emerald-600'}`}>✓</span>
 										: <span className="font-semibold text-rose-600">✗</span>)}
-									{f.format && <Pill title={f.format.includes('/') ? 'Sample rate in kHz / bit depth' : 'Sample rate in kHz'} className="w-[4.5rem] shrink-0 border border-slate-200 bg-white tabular-nums text-slate-700">{f.format}</Pill>}
+									{f.format && <Pill title={f.format.includes('/') ? 'Sample rate in kHz / bit depth' : 'Sample rate in kHz'} className="w-[4.5rem] shrink-0 border border-slate-200 bg-white tabular-nums text-slate-700 max-sm:hidden">{f.format}</Pill>}
 									<Pill className={`w-12 shrink-0 ${f.dr ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-500'}`}>{f.dr ? 'DR' + f.dr : 'DR —'}</Pill>
 									<Pill title={lh} className={`w-10 shrink-0 ${lc}`}>{lt}</Pill>
 									<button className="shrink-0 rounded-full p-1 hover:bg-white" title="Edit lyrics" onClick={() => p.openLyrics(f.file)}><Pencil className="size-3" /></button>

@@ -142,18 +142,18 @@ export function LibraryTab({ lib, setLib }: { lib: any; setLib: (l: any) => void
 
 	return (
 		<div className="space-y-4">
-			<div className="grid grid-cols-3 gap-3">
-				<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={lib.apply} onChange={e => setLib({ ...lib, apply: e.target.checked })} /> Apply changes</label>
-				<label className="flex items-center gap-2 text-sm">Cooldown (s)<Input type="number" min={0} className="h-8 w-20" value={lib.cooldown} onChange={e => setLib({ ...lib, cooldown: e.target.value })} /></label>
-				<label className="flex items-center gap-2 text-sm">Check every (s)<Input type="number" min={10} className="h-8 w-20" value={lib.interval} onChange={e => setLib({ ...lib, interval: e.target.value })} /></label>
+			<div className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3">
+				<label className="flex min-h-10 items-center gap-2 whitespace-nowrap text-sm"><input type="checkbox" className="size-4 shrink-0" checked={lib.apply} onChange={e => setLib({ ...lib, apply: e.target.checked })} /> Apply changes</label>
+				<label className="flex min-h-10 items-center gap-2 whitespace-nowrap text-sm">Cooldown (s)<Input type="number" min={0} className="ml-auto h-9 w-24 sm:ml-0 sm:h-8 sm:w-20" value={lib.cooldown} onChange={e => setLib({ ...lib, cooldown: e.target.value })} /></label>
+				<label className="flex min-h-10 items-center gap-2 whitespace-nowrap text-sm">Check every (s)<Input type="number" min={10} className="ml-auto h-9 w-24 sm:ml-0 sm:h-8 sm:w-20" value={lib.interval} onChange={e => setLib({ ...lib, interval: e.target.value })} /></label>
 			</div>
 			<p className="-mt-2 text-xs text-slate-500">With Apply off the library only reports what it would move. A file is acted on only after nothing in its folder has changed for the cooldown.</p>
 
 			<div>
 				<div className="mb-1 text-sm font-medium">Tags <span className="font-normal text-slate-500">(drag into a row below)</span></div>
 				<div className="flex flex-wrap gap-1.5">
-					{pal.map(p => <span key={p.key} draggable onDragStart={() => setDrag({ src: 'palette', idx: 0, chip: { tag: p.key, fmt: p.key === 'DISCNUMBER' || p.key === 'TRACKNUMBER' ? 'num' : p.key === 'DATE' || p.key === 'ORIGINALDATE' ? 'year' : 'text', pad: p.key === 'DISCNUMBER' || p.key === 'TRACKNUMBER' ? 2 : 0 } })} className="inline-flex cursor-grab items-center gap-1 rounded-full border border-slate-300 bg-white px-2.5 py-0.5 text-xs hover:bg-slate-50"><GripVertical className="size-3 text-slate-400" />{p.label}</span>)}
-					<span draggable onDragStart={() => setDrag({ src: 'palette', idx: 0, chip: { text: '_' } })} className="inline-flex cursor-grab items-center gap-1 rounded-full border border-dashed border-slate-400 bg-white px-2.5 py-0.5 text-xs hover:bg-slate-50"><GripVertical className="size-3 text-slate-400" />Text</span>
+					{pal.map(p => <span key={p.key} draggable onDragStart={() => setDrag({ src: 'palette', idx: 0, chip: { tag: p.key, fmt: p.key === 'DISCNUMBER' || p.key === 'TRACKNUMBER' ? 'num' : p.key === 'DATE' || p.key === 'ORIGINALDATE' ? 'year' : 'text', pad: p.key === 'DISCNUMBER' || p.key === 'TRACKNUMBER' ? 2 : 0 } })} className="inline-flex cursor-grab items-center gap-1 rounded-full border border-slate-300 bg-white px-2.5 py-1.5 text-xs hover:bg-slate-50 sm:py-0.5"><GripVertical className="size-3 text-slate-400" />{p.label}</span>)}
+					<span draggable onDragStart={() => setDrag({ src: 'palette', idx: 0, chip: { text: '_' } })} className="inline-flex cursor-grab items-center gap-1 rounded-full border border-dashed border-slate-400 bg-white px-2.5 py-1.5 text-xs hover:bg-slate-50 sm:py-0.5"><GripVertical className="size-3 text-slate-400" />Text</span>
 				</div>
 			</div>
 
@@ -161,25 +161,28 @@ export function LibraryTab({ lib, setLib }: { lib: any; setLib: (l: any) => void
 				{rows.map(r => {
 					const chips = rowOf(tpl, r.key)
 					return (
-						<div key={r.key} className="flex items-center gap-2">
-							<div className="w-44 shrink-0 text-xs text-slate-600">{r.name}</div>
+						<div key={r.key} className="flex flex-wrap items-center gap-2 max-sm:gap-y-1">
+							<div className="flex items-center gap-1 text-xs font-medium text-slate-600 max-sm:basis-full max-sm:text-sm sm:w-44 sm:shrink-0">{r.name}
+							{r.key.startsWith('f') && tpl.folders.length > 1 && <button title="Remove this level" onClick={() => { mutate(t => { t.folders.splice(+r.key.slice(1), 1) }); setSel(null) }} className="ml-auto grid size-8 place-items-center rounded-full text-slate-400 hover:text-rose-600 sm:hidden"><X className="size-4" /></button>}
+							{r.key === 'disc' && <button title="No disc folder" onClick={() => { mutate(t => { t.disc_folder = null }); setSel(null) }} className="ml-auto grid size-8 place-items-center rounded-full text-slate-400 hover:text-rose-600 sm:hidden"><X className="size-4" /></button>}
+							</div>
 							<div onDragOver={e => { e.preventDefault(); setOver(r.key) }} onDragLeave={() => setOver('')} onDrop={e => { e.preventDefault(); drop(r.key, chips.length) }}
-								className={`flex min-h-9 flex-1 flex-wrap items-center gap-1 rounded-lg border px-1.5 py-1 ${over === r.key ? 'border-sky-400 bg-sky-50' : 'border-slate-300 bg-slate-50'}`}>
+								className={`flex min-h-11 flex-1 flex-wrap items-center gap-1 rounded-lg border px-1.5 py-1.5 sm:min-h-9 ${over === r.key ? 'border-sky-400 bg-sky-50' : 'border-slate-300 bg-slate-50'}`}>
 								{chips.length === 0 && <span className="px-1 text-xs text-slate-400">drop tags here</span>}
 								{chips.map((c, i) => (
 									<span key={i} draggable onDragStart={() => setDrag({ src: r.key, idx: i, chip: c })} onDragOver={e => { e.preventDefault(); e.stopPropagation(); setOver(r.key) }} onDrop={e => { e.preventDefault(); e.stopPropagation(); drop(r.key, i) }} onClick={() => setSel(sel?.row === r.key && sel.idx === i ? null : { row: r.key, idx: i })}
-										className={`inline-flex cursor-grab items-center gap-1 rounded-full px-2.5 py-0.5 text-xs ${c.tag ? 'bg-slate-800 text-white' : 'border border-dashed border-slate-400 bg-white'} ${sel?.row === r.key && sel.idx === i ? 'ring-2 ring-sky-400' : ''}`}>
+										className={`inline-flex cursor-grab items-center gap-1 rounded-full px-2.5 py-1 text-xs sm:py-0.5 ${c.tag ? 'bg-slate-800 text-white' : 'border border-dashed border-slate-400 bg-white'} ${sel?.row === r.key && sel.idx === i ? 'ring-2 ring-sky-400' : ''}`}>
 										{chipText(c)}
-										<button title="Remove" onClick={e => { e.stopPropagation(); mutate(t => { rowOf(t, r.key).splice(i, 1) }); setSel(null) }} className="opacity-60 hover:opacity-100"><X className="size-3" /></button>
+										<button title="Remove" onClick={e => { e.stopPropagation(); mutate(t => { rowOf(t, r.key).splice(i, 1) }); setSel(null) }} className="grid size-6 place-items-center rounded-full opacity-60 hover:opacity-100 sm:size-auto sm:place-items-stretch"><X className="size-3.5 sm:size-3" /></button>
 									</span>
 								))}
 							</div>
-							{r.key.startsWith('f') && tpl.folders.length > 1 && <button title="Remove this level" onClick={() => { mutate(t => { t.folders.splice(+r.key.slice(1), 1) }); setSel(null) }} className="text-slate-400 hover:text-rose-600"><X className="size-4" /></button>}
-							{r.key === 'disc' && <button title="No disc folder" onClick={() => { mutate(t => { t.disc_folder = null }); setSel(null) }} className="text-slate-400 hover:text-rose-600"><X className="size-4" /></button>}
+							{r.key.startsWith('f') && tpl.folders.length > 1 && <button title="Remove this level" onClick={() => { mutate(t => { t.folders.splice(+r.key.slice(1), 1) }); setSel(null) }} className="grid size-8 shrink-0 place-items-center rounded-full text-slate-400 hover:text-rose-600 max-sm:hidden"><X className="size-4" /></button>}
+							{r.key === 'disc' && <button title="No disc folder" onClick={() => { mutate(t => { t.disc_folder = null }); setSel(null) }} className="grid size-8 shrink-0 place-items-center rounded-full text-slate-400 hover:text-rose-600 max-sm:hidden"><X className="size-4" /></button>}
 						</div>
 					)
 				})}
-				<div className="flex gap-2 pl-[11.5rem]">
+				<div className="flex flex-wrap gap-2 sm:pl-[11.5rem]">
 					{tpl.folders.length < 4 && <Button size="xs" variant="outline" onClick={() => mutate(t => { t.folders.push([]) })}><Plus className="size-3" />Folder level</Button>}
 					{!tpl.disc_folder && <Button size="xs" variant="outline" onClick={() => mutate(t => { t.disc_folder = [{ text: 'Disc ' }, { tag: 'DISCNUMBER', fmt: 'int' }] })}><Plus className="size-3" />Disc folder</Button>}
 					<Button size="xs" variant="ghost" onClick={() => { setTpl(clone(lib.default_template)); setSel(null) }}>Reset to bliss default</Button>
