@@ -40,6 +40,9 @@ def test_settings_carry_the_library_defaults_the_palette_and_the_bliss_template(
 		120,
 		24,
 	)
+	assert lib['separator'] == '_'
+	assert lib['template_string'] == ''
+	assert lib['template_mode'] == 'chips'
 	assert lib['template'] == lib['default_template'] == default().to_dict()
 	assert {'key': 'ALBUMARTIST', 'label': 'Album artist'} in lib['palette']
 
@@ -59,10 +62,14 @@ def test_library_settings_are_saved_and_a_new_template_triggers_a_full_pass(
 		],
 		'disc_folder': None,
 	}
-	r = post(client, {'apply': False, 'cooldown': 5, 'interval': 30, 'template': template})
+	r = post(
+		client,
+		{'apply': False, 'cooldown': 5, 'interval': 30, 'separator': ' ', 'template': template},
+	)
 	assert r.status_code == 200
 	lib = r.json()['library']
 	assert (lib['apply'], lib['cooldown'], lib['interval']) == (False, 5, 30)
+	assert lib['separator'] == ' '
 	assert lib['template']['folders'][1][1] == {'text': ' - '}
 	assert json.loads(tagwright.SETTINGS_FILE.read_text())['library']['apply'] is False
 	assert tagwright.LIBRARY_CALLS == ['rescan']
@@ -80,6 +87,12 @@ def test_other_settings_changes_only_poke_the_watcher(client: TestClient) -> Non
 		({'cooldown': 'soon'}, 'cooldown'),
 		({'interval': 1}, 'interval'),
 		({'sweep_hours': 0}, 'sweep_hours'),
+		({'separator': '/'}, 'separator'),
+		({'separator': ''}, 'separator'),
+		({'separator': 'abcd'}, 'separator'),
+		({'template_string': '%bogus%'}, 'Naming template'),
+		({'template_string': '{%title'}, 'Naming template'),
+		({'template_mode': 'bogus'}, 'template_mode'),
 		({'template': {'folders': [], 'filename': [{'tag': 'TITLE'}]}}, 'Template'),
 		(
 			{'template': {'folders': [[{'tag': 'NOPE'}]], 'filename': [{'tag': 'TITLE'}]}},

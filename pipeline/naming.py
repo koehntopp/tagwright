@@ -19,7 +19,12 @@ NAME_MAX: int = 255  # bytes in one file name on common filesystems
 
 
 def clean(text: str) -> str:
-	return sanitize_filename(slugify(text, lowercase=False, separator='_'))
+	out = sanitize_filename(slugify(text, lowercase=False, separator='_'))
+	if out or not text.strip():
+		return out
+	# A punctuation-only value (an artist named "!!!") slugifies to nothing; keep the
+	# punctuation itself rather than an empty name (owner, 2026-12-10).
+	return sanitize_filename(text.strip())
 
 
 def bliss_name(t: Tags) -> str | None:

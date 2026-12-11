@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from library.template import MissingTag, Target, Template, target
+from library.template import MissingTag, Target, Template, target, target_string
 from pipeline.layout import is_disc_dir
 
 
@@ -86,6 +86,8 @@ def plan(
 	items: Iterable[Item],
 	template: Template,
 	has_disc_dirs: Callable[[tuple[str, ...]], bool] = lambda album_dir: False,
+	separator: str = '_',
+	template_string: str = '',
 ) -> Plan:
 	"""The moves that bring every file to its place. `has_disc_dirs(album_dir)` says whether the album folder
 	already holds `Disc N` folders (a later single-disc file then joins the multi-disc layout)."""
@@ -93,10 +95,13 @@ def plan(
 	placed: list[tuple[Item, Target]] = []
 	for item in sorted(items, key=lambda i: str(i.path)):
 		try:
+			suffix = PurePosixPath(item.path).suffix.lower() or '.flac'
 			placed.append(
 				(
 					item,
-					target(template, item.tags, PurePosixPath(item.path).suffix.lower() or '.flac'),
+					target_string(template_string, item.tags, suffix, separator)
+					if template_string
+					else target(template, item.tags, suffix, separator),
 				)
 			)
 		except MissingTag as e:

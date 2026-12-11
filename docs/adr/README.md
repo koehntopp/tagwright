@@ -33,14 +33,14 @@ Every decision that shapes Tagwright is recorded here. Process and rules: [ADR 0
 | [0034](0034-python-formatting-and-linting-with-ruff.md) | Python formatting and linting with ruff | Accepted |
 | [0035](0035-automated-tests-with-pytest.md) | Automated tests with pytest on synthetic albums | Accepted |
 | [0036](0036-standalone-pipeline-package.md) | A standalone pipeline package; the discogs repository is no longer needed | Accepted |
-| [0037](0037-library-watcher-and-layout.md) | The library folder: layout template, watcher, status | Accepted (empty folders found later: 0103) |
+| [0037](0037-library-watcher-and-layout.md) | The library folder: layout template, watcher, status | Accepted (empty folders found later: 0103; optional chip groups: 0134) |
 | [0038](0038-staging-and-library-views.md) | Staging and Library views; one name for each folder | Accepted |
 | [0040](0040-channel-badges.md) | Channel badges (Mono, Stereo, 5.1, 7.1) on tracks | Accepted |
 | [0041](0041-wider-inspector.md) | A wider inspector on wide screens | Accepted |
 | [0042](0042-covers-are-scaled-on-upload.md) | A dropped or fetched cover is scaled to the limit at once | Accepted |
 | [0044](0044-lrclib-application-id-no-key-setting.md) | lrclib.net is reached with the application ID; no key setting | Accepted |
 | [0045](0045-folders-from-the-environment-only.md) | Staging and library folders come from the environment only; Settings shows their host paths | Accepted |
-| [0051](0051-run-a-single-pipeline-step.md) | A double click on a pipeline step runs only that step | Accepted (a DR run that changes `ALBUM_DR` also runs Tags: 0121) |
+| [0051](0051-run-a-single-pipeline-step.md) | A double click on a pipeline step runs only that step | Accepted (a DR run that changes `ALBUM_DR` also runs Tags: 0121; partial/open steps open their details instead: 0133) |
 | [0053](0053-discogs-search-and-assignment-consolidated.md) | Discogs release search and track assignment (consolidated: 0013, 0043, 0046, 0047, 0048, 0052) | Accepted (artist and credit rows: 0100; positions: 0101; one track on several discs: 0102; 0106; scoring: 0109) |
 | [0054](0054-album-status-and-steps-consolidated.md) | Album status, pipeline steps and issue lines (consolidated: 0006, 0039, 0049, 0050) | Accepted (album DR has no track-mean fallback; stale `VERSION` DR: 0121) |
 | [0055](0055-no-default-paths.md) | No default paths: staging, library and data folders must be set | Accepted |
@@ -167,6 +167,30 @@ Kept for the reasoning behind earlier decisions. Do not follow them; the ADR nam
 | artwork types, cover fields, embedded vs folder images | 0090, 0092, 0096 (paste), 0098 (per disc, cover files), 0099 (box cover) |
 | cover files created on a move | 0091, 0011, 0037 |
 | fingerprint length | 0025 |
+| AcoustID identification, plan/apply, organize scan, M4A/Opus/Ogg seam | 0122 |
+| mobile layout (inspector overlay, flexible header) | 0123 |
+| artwork acquisition (suggest candidates, owner picks) | 0124 |
+| Opus dynamic range via transcode + JSON report | 0125 |
+| Opus fingerprints via fpcalc fallback | 0126 |
+| Identify-by-fingerprint UI | 0128 |
+| General image search artwork source | 0129 |
+| Confirm before re-running fixes on a fixed album | 0130 |
+| Identify plan stacks on small screens | 0131 |
+| Tap-to-place in the library layout editor | 0132 |
+| A partial or open pipeline step opens its details and its fix | 0133 |
+| Optional chip groups in the layout template | 0134 (group rule and folder skip superseded by 0138) |
+| Tap cycle for placed chips; all-optional folder levels invalid | 0135 (placed-chip cycle superseded by 0136; invalid level superseded by 0138) |
+| Palette tap cycle; placed tap toggles optional | 0136 |
+| No tag twice in the same layout box; small picked-up hint | 0137 |
+| Optional side-by-side tags are a fallback chain; empty folder level is Unknown | 0138 (empty required before optional: 0140; chaining scope: 0141) |
+| An empty required tag before a resolving optional tag is treated as optional | 0140 |
+| One separator setting, between values and inside them | 0139 |
+| Text after an optional tag belongs to it; text breaks the chain | 0141 |
+| The layout preview falls back to an example album | 0142 |
+| String naming template as a branch experiment | 0143 (empty-means-chips superseded by 0145) |
+| A toggle between the chip layout and the string template | 0145 |
+| Punctuation-only names survive cleaning | 0144 |
+| iTunes + Amazon artwork sources | 0127 |
 | parallel tag writes by pipeline scripts (lost tags), step order and concurrency in `nzbfix` | 0032, 0033 |
 | dynamic-range tag names | 0005, 0027 |
 | ReplayGain skip | 0028 |

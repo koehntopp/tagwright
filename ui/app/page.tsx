@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { LayoutGrid, List, RefreshCw, Search, Settings, Square } from 'lucide-react'
+import { FolderOpen, LayoutGrid, List, RefreshCw, Search, Settings, Square } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -11,7 +11,8 @@ import { AlbumList, type TableSort, tableCompare } from '@/components/album-list
 import { AlbumEdit, CleanupDialog, CoverDelete, JobRunning, LyricsEdit, SettingsDialog, Shell, TagEditor } from '@/components/dialogs'
 import { CopyBtn, CoverImg, IdBadge, Inspector } from '@/components/inspector'
 import { LibraryDialog, LibraryIndicator, useLibrary } from '@/components/library'
-import { DiscogsDialog, MbDialog } from '@/components/releases'
+import { DiscogsDialog, IdentifyDialog, MbDialog } from '@/components/releases'
+import { RunFixesDialog, isFixedAlbum } from '@/components/run-fixes'
 import { Album, Job, LogLine, MovePreview, STATUS, TrackFile, api, post, title } from '@/lib/api'
 
 const player = typeof Audio !== 'undefined' ? new Audio() : (null as unknown as HTMLAudioElement)
@@ -173,9 +174,21 @@ export default function Page() {
 	const cycleSort = () => { const n = SORT_KEYS[(SORT_KEYS.indexOf(sort) + 1) % SORT_KEYS.length]; setSort(n); toast(`Sorted by ${SORT_NAMES[n]}`) }
 	const run = async (step?: string) => {
 		if (!a) return
+		// An explicit double-click on one step is deliberate; a whole-pipeline rerun of a
+		// fixed album asks first (ADR 0130), through the shared dialog below.
+		if (!step && isFixedAlbum(a)) { setDlg({ kind: 'run-fixed' }); return }
 		try {
 			await post('/api/run', { paths: [a.path], ...(step ? { step } : {}) })
 			toast.success(step ? `Running ${step.replace(' and ', ' & ')} on ${title(a)}…` : `Running fixes on ${title(a)}…`)
+			setJob({ state: 'running', path: a.path, queue: [] }); tick()
+		} catch (e: any) { toast.error(e.message) }
+	}
+	const confirmRunFixed = async () => {
+		if (!a || job.state === 'running') return
+		setDlg(null)
+		try {
+			await post('/api/run', { paths: [a.path] })
+			toast.success(`Running fixes on ${title(a)}…`)
 			setJob({ state: 'running', path: a.path, queue: [] }); tick()
 		} catch (e: any) { toast.error(e.message) }
 	}
@@ -199,6 +212,17 @@ export default function Page() {
 		if (index !== undefined) q.set('index', String(index))
 		if (coverDisc !== undefined) q.set('disc', String(coverDisc))
 		return q.toString()
+	}
+	const applyArtwork = async (url: string, kind: string, type?: number, disc?: number) => {
+		// Embed one suggested artwork candidate the owner picked (ADR 0124); busy state like an upload.
+		if (!a || coverBusy) return
+		const path = a.path
+		setCoverBusy(path); setWorking({ path, steps: ['Tags and cover'] })
+		try {
+			await post('/api/artwork/apply', { path, url, kind, type, disc })
+			addLog(['artwork applied from ' + url]); toast.success('Cover updated'); await refreshOne(path); setCoverTick(n => n + 1)
+		} catch (e: any) { toast.error(e.message); throw e }
+		finally { setCoverBusy(null); setWorking(w => (w?.path === path ? null : w)) }
 	}
 	const putCover = async (f: File, type?: number, index?: number) => {
 		if (!a || coverBusy) return
@@ -250,31 +274,25 @@ export default function Page() {
 	return (
 		<JobRunning.Provider value={job.state === 'running'}>
 		<div className="flex h-screen flex-col overflow-hidden bg-[#f1f4f9] text-[14px] text-slate-900">
-			<header className="flex h-14 shrink-0 items-center gap-1 border-b border-slate-200 bg-[#e9edf3] pl-4">
-				<div className="hidden items-center gap-2 font-serif min-[1800px]:flex text-xl font-semibold tracking-tight">
+			<header className="flex min-h-14 w-full flex-wrap items-center gap-x-1 gap-y-1 border-b border-slate-200 bg-[#e9edf3] px-2 py-1.5 sm:px-4 max-[1023px]:justify-between">
+				<div className="order-3 hidden items-center gap-2 font-serif text-xl font-semibold tracking-tight min-[1024px]:order-1 min-[1800px]:flex">
 					{/* eslint-disable-next-line @next/next/no-img-element */}
 					<img src="/static/icon.svg" alt="" className="size-8 shrink-0" />
 				</div>
-				<nav className="flex shrink-0 items-center gap-1">
-					{FILTERS.map(f => (
-						<button key={f.id} onClick={() => { if (filter === f.id) cycleSort(); else setFilter(f.id); setTableSort(null) }} title={filter === f.id ? `Sorted by ${SORT_NAMES[sort]}; click again to change` : undefined} className={`flex h-9 items-center gap-1 rounded-full px-2 text-[13px] font-medium ${filter === f.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:bg-white/60'}`}>
-						{f.label}<span className="font-normal text-slate-400">{count(f.id)}</span>
-					</button>
-				))}
-				</nav>
-				<div className="relative ml-auto flex min-w-0 shrink items-center gap-1">
-				<button role="switch" aria-checked={area === 'library'} aria-label="Folder: staging or library" onClick={() => switchArea(area === 'library' ? 'staging' : 'library')} title={area === 'library' ? 'Showing the library; click for the staging folder' : 'Showing the staging folder; click for the library'} className="flex h-9 shrink-0 items-center gap-2 rounded-full border border-slate-300 bg-white px-3 text-[13px] font-medium">
+				<div className="relative order-1 flex min-w-0 flex-1 items-center gap-1 max-[1023px]:justify-between min-[1024px]:order-3 min-[1024px]:ml-auto min-[1024px]:flex-none">
+				<button role="switch" aria-checked={area === 'library'} aria-label={`Folder: ${area === 'library' ? 'library' : 'staging'}. Tap to switch.`} onClick={() => switchArea(area === 'library' ? 'staging' : 'library')} title={area === 'library' ? 'Showing the library; click for the staging folder' : 'Showing the staging folder; click for the library'} className="flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 text-[13px] font-medium">
+					<FolderOpen className="size-4 shrink-0 text-slate-500" />
 					<span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${area === 'library' ? 'bg-slate-700' : 'bg-slate-300'}`}>
 						<span className={`absolute top-0.5 size-4 rounded-full bg-white shadow transition-all ${area === 'library' ? 'left-[1.125rem]' : 'left-0.5'}`} />
 					</span>
-					<span className="w-12 text-slate-900">{area === 'library' ? 'Library' : 'Staging'}</span>
+					<span className="hidden w-12 text-slate-900 min-[480px]:block">{area === 'library' ? 'Library' : 'Staging'}</span>
 				</button>
-				<button onClick={async () => { await load('', true); toast.success('Rescanned') }} title="Rescan folder" aria-label="Rescan folder" className="grid size-9 shrink-0 place-items-center rounded-full text-slate-600 hover:bg-white/60"><RefreshCw className="size-4" /></button>
-				<div className="flex h-9 shrink-0 items-center gap-0.5 rounded-full border border-slate-300 bg-white p-[2px]" role="group" aria-label="Board view">
+				<button onClick={async () => { await load('', true); toast.success('Rescanned') }} title="Rescan folder" aria-label="Rescan folder" className="grid size-10 shrink-0 place-items-center rounded-full text-slate-600 hover:bg-white/60"><RefreshCw className="size-4" /></button>
+				<div className="flex h-10 shrink-0 items-center gap-0.5 rounded-full border border-slate-300 bg-white p-[2px]" role="group" aria-label="Board view">
 					<button onClick={() => chooseView('cards')} aria-pressed={view === 'cards'} title="Card view" aria-label="Card view" className={`grid h-full w-9 place-items-center rounded-full ${view === 'cards' ? 'bg-slate-200 text-slate-900' : 'text-slate-400 hover:text-slate-700'}`}><LayoutGrid className="size-4" /></button>
 					<button onClick={() => chooseView('list')} aria-pressed={view === 'list'} title="List view" aria-label="List view" className={`grid h-full w-9 place-items-center rounded-full ${view === 'list' ? 'bg-slate-200 text-slate-900' : 'text-slate-400 hover:text-slate-700'}`}><List className="size-4" /></button>
 				</div>
-				<button onClick={openSearch} title="Search albums, artists, IDs (⌘K)" aria-label="Search" className={`${searchOpen || q ? 'hidden' : 'grid min-[1800px]:hidden'} size-9 shrink-0 place-items-center rounded-full border border-slate-300 bg-white text-slate-600 hover:text-slate-900`}><Search className="size-4" /></button>
+				<button onClick={openSearch} title="Search albums, artists, IDs (⌘K)" aria-label="Search" className={`${searchOpen || q ? 'hidden' : 'grid min-[1800px]:hidden'} size-10 shrink-0 place-items-center rounded-full border border-slate-300 bg-white text-slate-600 hover:text-slate-900`}><Search className="size-4" /></button>
 				<div className={`w-72 min-w-20 shrink ${searchOpen || q ? 'absolute inset-y-0 right-0 z-20 flex items-center min-[1800px]:static' : 'hidden min-[1800px]:block'}`}>
 					<div className="relative w-full" onBlur={e => { if (!q && !e.currentTarget.contains(e.relatedTarget as Node)) setSearchOpen(false) }}>
 					<Search className="pointer-events-none absolute left-3 top-2.5 z-10 size-4 text-slate-400" />
@@ -282,28 +300,37 @@ export default function Page() {
 					</div>
 				</div>
 				</div>
-				<div className="ml-1 flex h-full w-[600px] shrink-0 items-center gap-2 border-l px-4 text-[15px] min-[1600px]:w-[720px]">
-					<LibraryIndicator st={lib.st} open={() => setDlg({ kind: 'library' })} />
-					<div className="h-8 w-px shrink-0 bg-slate-300" />
-					<span className={`size-2 shrink-0 rounded-full ${job.state === 'running' ? 'animate-pulse bg-sky-500' : job.state === 'failed' ? 'bg-rose-500' : job.state === 'stopped' ? 'bg-amber-500' : 'bg-emerald-500'}`} />
-					<div className="min-w-0 flex-1 leading-tight">
+				<div className="order-2 ml-auto flex h-10 min-w-0 items-center gap-2 text-[15px] min-[1024px]:order-4 min-[1024px]:ml-1 min-[1024px]:h-full min-[1024px]:w-[600px] min-[1024px]:flex-none min-[1024px]:shrink-0 min-[1024px]:border-l min-[1024px]:px-4 2xl:w-[720px]">
+					<span className="hidden min-[1024px]:contents"><LibraryIndicator st={lib.st} open={() => setDlg({ kind: 'library' })} /></span>
+					<div className="hidden h-8 w-px shrink-0 bg-slate-300 min-[1024px]:block" />
+					<span className="relative grid size-10 shrink-0 place-items-center" title={job.state === 'running' ? 'Pipeline running' : job.state === 'failed' ? 'Last run failed' : job.state === 'stopped' ? 'Last run stopped' : 'Pipeline idle'}>
+						<span className={`size-2.5 rounded-full ${job.state === 'running' ? 'animate-pulse bg-sky-500' : job.state === 'failed' ? 'bg-rose-500' : job.state === 'stopped' ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+					</span>
+					<div className="min-w-0 flex-1 leading-tight max-[480px]:hidden min-[1024px]:block">
 						<div className="font-medium">Pipeline</div>
 						<div className="truncate text-slate-500">
 							{job.state === 'running' ? `Running: ${title(albums.find(x => x.path === job.path) || ({ name: '…' } as Album))}${job.queue.length ? ` (+${job.queue.length} queued)` : ''}` : job.state === 'failed' ? 'Last run failed' : job.state === 'stopped' ? 'Last run stopped' : 'Idle'}
 						</div>
 					</div>
-					{job.state === 'running' && <Button variant="outline" className="h-9 rounded-full border-rose-300 px-4 text-[15px] text-rose-600" onClick={async () => { try { await post('/api/stop', {}); toast.warning('Stopping…') } catch (e: any) { toast.error(e.message) } }}>Stop</Button>}
+					{job.state === 'running' && <Button variant="outline" className="h-10 rounded-full border-rose-300 px-4 text-[15px] text-rose-600" onClick={async () => { try { await post('/api/stop', {}); toast.warning('Stopping…') } catch (e: any) { toast.error(e.message) } }}>Stop</Button>}
 					{playing && (
-						<button onClick={stopPlayback} title="Stop playback" aria-label="Stop playback" className="flex h-9 shrink-0 items-center gap-2 rounded-full border border-yellow-400 bg-yellow-100 px-3 text-[15px] text-slate-800 hover:bg-yellow-200">
+						<button onClick={stopPlayback} title="Stop playback" aria-label="Stop playback" className="flex h-10 shrink-0 items-center gap-2 rounded-full border border-yellow-400 bg-yellow-100 px-3 text-[15px] text-slate-800 hover:bg-yellow-200">
 							<span className="flex h-4 items-center gap-0.5">{[0, 0.25, 0.5, 0.15].map(d => <i key={d} className="eq-bar block w-0.5 rounded-sm bg-slate-900" style={{ animationDelay: `${d}s` }} />)}</span>
 							<Square className="size-3.5 fill-current" />Stop
 						</button>
 					)}
-					<button onClick={() => setDlg({ kind: 'settings' })} title="Settings" aria-label="Settings" className="grid size-9 shrink-0 place-items-center rounded-full text-slate-600 hover:bg-white/60"><Settings className="size-5" /></button>
+					<button onClick={() => setDlg({ kind: 'settings' })} title="Settings" aria-label="Settings" className="grid size-10 shrink-0 place-items-center rounded-full text-slate-600 hover:bg-white/60"><Settings className="size-5" /></button>
 				</div>
+				<nav className="relative order-5 flex min-w-0 basis-full items-center gap-1 overflow-x-auto pb-0.5 [mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-[1024px]:order-2 min-[1024px]:ml-0 min-[1024px]:basis-auto min-[1024px]:[mask-image:none]">
+					{FILTERS.map(f => (
+						<button key={f.id} onClick={() => { if (filter === f.id) cycleSort(); else setFilter(f.id); setTableSort(null) }} title={filter === f.id ? `Sorted by ${SORT_NAMES[sort]}; click again to change` : undefined} className={`flex h-10 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 text-[13px] font-medium min-[1024px]:h-9 min-[1024px]:px-2 ${filter === f.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:bg-white/60'}`}>
+						{f.label}<span className="font-normal text-slate-400">{count(f.id)}</span>
+					</button>
+				))}
+				</nav>
 			</header>
 			<div className="flex min-h-0 flex-1">
-			<main className={`min-w-0 flex-1 overflow-auto ${view === 'cards' ? 'p-8' : ''}`}>
+			<main className={`min-w-0 flex-1 overflow-auto ${view === 'cards' ? 'p-3 sm:p-8' : ''}`}>
 				{shown.length ? (
 					view === 'cards' ? (
 					<div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] items-start gap-5">
@@ -371,11 +398,17 @@ export default function Page() {
 					</div>
 				) : <div className="py-16 text-center text-slate-500">{q.trim() ? `No albums match “${q.trim()}”.` : 'No albums match.'}</div>}
 			</main>
-			<aside className="w-[600px] shrink-0 overflow-y-auto border-l bg-white min-[1600px]:w-[720px]">
+			<aside className={`${a ? 'fixed inset-0 z-40 shadow-2xl' : 'hidden'} overflow-y-auto border-l bg-white lg:static lg:block lg:w-[600px] lg:shrink-0 lg:shadow-none 2xl:w-[720px]`}>
 				{a ? (
+					<>
+					<div className="sticky top-0 z-10 flex items-center gap-2 border-b bg-white px-3 py-2 lg:hidden">
+						<button onClick={() => setSelected(null)} className="flex h-11 shrink-0 items-center rounded-full border border-slate-300 px-4 text-sm font-medium">← Albums</button>
+						<span className="min-w-0 flex-1 truncate text-sm font-medium">{title(a)}</span>
+					</div>
 					<Inspector key={a.path} a={a} job={job} working={working?.path === a.path ? working.steps : undefined} log={log} inLibrary={area === 'library'} refresh={() => refreshOne(a.path)} run={run} move={() => { setCerr(''); setDlg({ kind: 'move' }) }}
-						openEditor={tab => setTagTab(tab)} openAlbum={() => setDlg({ kind: 'album' })} openDiscogs={() => setDlg({ kind: 'discogs' })} openMb={() => setDlg({ kind: 'mb' })}
-						openLyrics={file => setDlg({ kind: 'lyrics', file, path: a.path })} playing={playing} play={play} delCover={() => { setCerr(''); setDlg({ kind: 'cover' }) }} delArtwork={delCover} putCover={putCover} coverBusy={coverBusy === a.path} coverTick={coverTick} coverDisc={coverDisc} setCoverDisc={d => setDiscSel(d === undefined ? null : { path: a.path, disc: d })} />
+						openEditor={tab => setTagTab(tab)} openAlbum={() => setDlg({ kind: 'album' })} openDiscogs={() => setDlg({ kind: 'discogs' })} openMb={() => setDlg({ kind: 'mb' })} openIdentify={() => setDlg({ kind: 'identify' })}
+						openLyrics={file => setDlg({ kind: 'lyrics', file, path: a.path })} playing={playing} play={play} delCover={() => { setCerr(''); setDlg({ kind: 'cover' }) }} delArtwork={delCover} putCover={putCover} applyArtwork={applyArtwork} coverBusy={coverBusy === a.path} coverTick={coverTick} coverDisc={coverDisc} setCoverDisc={d => setDiscSel(d === undefined ? null : { path: a.path, disc: d })} />
+					</>
 				) : <div className="p-6 text-slate-500">Select an album.</div>}
 			</aside>
 			</div>
@@ -383,7 +416,7 @@ export default function Page() {
 			<CoverDelete open={dk === 'cover'} onClose={() => setDlg(null)} onOk={() => delCover()} err={cerr} disc={coverDisc} />
 			<AlbumEdit a={dk === 'album' ? a : null} onClose={() => setDlg(null)} done={done} />
 			<TagEditor a={tagTab ? a : null} tab={tagTab || 'album'} reload={kreload} onClose={() => setTagTab(null)} done={done} begin={(path, steps) => { setWorking({ path, steps }); return () => setWorking(w => (w?.path === path ? null : w)) }}
-				openLyrics={(path, file) => setDlg({ kind: 'lyrics', path, file })} openDiscogs={() => setDlg({ kind: 'discogs' })} openMb={() => setDlg({ kind: 'mb' })} />
+				openLyrics={(path, file) => setDlg({ kind: 'lyrics', path, file })} openDiscogs={() => setDlg({ kind: 'discogs' })} openMb={() => setDlg({ kind: 'mb' })} openIdentify={() => setDlg({ kind: 'identify' })} />
 			<LyricsEdit target={dk === 'lyrics' && dlg?.path ? { path: dlg.path, file: dlg.file! } : null} onClose={() => setDlg(null)} done={refreshOne} />
 			<Shell open={dk === 'move'} onClose={() => setDlg(null)} title="Move to the library?" wide="sm:max-w-[40rem]" err={cerr} save={move} saveLabel={moving ? 'Moving…' : 'Move'} saveDisabled={!mv?.can_move || moving} danger={moving}>
 				{!mv ? <p className="text-sm text-slate-500">Checking…</p> : (
@@ -406,8 +439,12 @@ export default function Page() {
 					</div>
 				)}
 			</Shell>
-			<DiscogsDialog a={dk === 'discogs' ? a : null} onClose={() => setDlg(null)} done={done} />
-			<MbDialog a={dk === 'mb' ? a : null} onClose={() => setDlg(null)} done={done} />
+			<DiscogsDialog a={dk === 'discogs' ? a : null} onClose={() => setDlg(null)} done={done} openIdentify={() => setDlg({ kind: 'identify' })} />
+			<MbDialog a={dk === 'mb' ? a : null} onClose={() => setDlg(null)} done={done} openIdentify={() => setDlg({ kind: 'identify' })} />
+			<IdentifyDialog a={dk === 'identify' ? a : null} onClose={() => setDlg(null)} done={done} />
+			{dk === 'run-fixed' && a && (
+				<RunFixesDialog album={a} running={job.state === 'running'} onClose={() => setDlg(null)} onCancel={() => setDlg(null)} onConfirm={() => void confirmRunFixed()} />
+			)}
 			<LibraryDialog open={dk === 'library'} onClose={() => setDlg(null)} st={lib.st} reload={lib.reload} />
 			<SettingsDialog open={dk === 'settings'} onClose={() => setDlg(null)} saved={async () => { setSelected(null); try { const r = await api('/api/settings'); libPath.current = r.output; offerDelete.current = !!r.delete_after_move } catch {} load('') }} />
 			<CleanupDialog path={dk === 'cleanup' ? dlg?.path ?? null : null} onClose={() => setDlg(null)} done={() => void load()} />

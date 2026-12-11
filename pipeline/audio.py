@@ -10,11 +10,13 @@ from pathlib import Path
 from mutagen.flac import FLAC, Picture
 
 from pipeline.mp3 import Mp3Audio
+from pipeline.mp4audio import Mp4Audio
+from pipeline.oggaudio import OggAudio
 
-type Audio = FLAC | Mp3Audio
+type Audio = FLAC | Mp3Audio | Mp4Audio | OggAudio
 type Cover = Picture
 
-EXTENSIONS = ('.flac', '.mp3')
+EXTENSIONS = ('.flac', '.mp3', '.m4a', '.opus', '.ogg')
 
 
 def is_audio(name: str) -> bool:
@@ -24,8 +26,13 @@ def is_audio(name: str) -> bool:
 
 def open_audio(path: Path | str) -> Audio:
 	"""Open an audio file for reading and tagging; mutagen's own errors are raised for a damaged file."""
-	if str(path).lower().endswith('.mp3'):
+	suffix = str(path).lower()
+	if suffix.endswith('.mp3'):
 		return Mp3Audio(path)
+	if suffix.endswith('.m4a'):
+		return Mp4Audio(path)
+	if suffix.endswith(('.opus', '.ogg')):
+		return OggAudio(path)
 	return FLAC(path)
 
 

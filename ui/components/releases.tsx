@@ -1,12 +1,12 @@
 'use client'
 
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { Fingerprint, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Album, api, channelLabel, mmss, post } from '@/lib/api'
+import { Album, IdentifyPlan, PlanApplyResult, api, channelLabel, mmss, post } from '@/lib/api'
 import { ChannelBadge, CopyBtn } from '@/components/inspector'
 import { Shell } from '@/components/dialogs'
 import { DividerGap, SubtitleDivider } from '@/components/subtitle-divider'
@@ -128,9 +128,9 @@ function AssignTable({ rel, files, twice, upd, numbers, ovr, setOvr }: { rel: an
 	const setO = (key: string, o: Ovr | null) => { const n = { ...ovr }; o ? (n[key] = o) : delete n[key]; setOvr(n) }
 	const lastAssigned = (k: number) => files.slice(0, k).some(f => f.rel !== null)
 	return (
-		<table className="w-full table-fixed text-sm">
-			<thead><tr className="text-left text-xs text-slate-500"><th>File and title</th><th className="w-16">Disc</th><th className="w-16">Track</th><th className="w-72">Release track</th><th className="w-20" /></tr></thead>
-			<tbody>
+		<table className="w-full table-fixed text-sm max-sm:block">
+			<thead className="max-sm:hidden"><tr className="text-left text-xs text-slate-500"><th>File and title</th><th className="w-16">Disc</th><th className="w-16">Track</th><th className="w-72">Release track</th><th className="w-20" /></tr></thead>
+			<tbody className="max-sm:block">
 				{files.map((f, k) => {
 					const run = runAt(k), o = run ? ovr[run.key] : undefined
 					const bar = run && (run.inside || multi || run.relSub || o?.text)
@@ -145,25 +145,26 @@ function AssignTable({ rel, files, twice, upd, numbers, ovr, setOvr }: { rel: an
 							onRemove={run.inside ? () => (o?.split ? setO(run.key, null) : setO(run.key, { ...o, merge: true })) : undefined} />
 					)}
 					{numbers && f.rel !== null && !run && lastAssigned(k) && <DividerGap cols={5} onAdd={() => { setO(f.file, { split: true, text: '' }); setEditing(f.file) }} />}
-					<tr className="border-t">
-						<td className="py-1 pr-3">
+					<tr className="border-t max-sm:block max-sm:py-2">
+						<td className="py-1 pr-3 max-sm:block max-sm:pr-0">
 							<div className="mb-0.5 truncate text-xs text-slate-400" title={f.file}>File: {f.file} · {mmss(f.duration)}</div>
 							{numbers && f.rel !== null ? (
 								<>
 									<div className="flex items-center gap-2">
-										<Input className="h-7 border-sky-300 bg-sky-50 text-sm" aria-label="New title" title="New title from the release; editable" value={f.nt ?? importTitle(rel.tracks[f.rel])} onChange={e => upd(k, { nt: e.target.value })} />
+										<Input className="h-9 min-w-0 flex-1 border-sky-300 bg-sky-50 text-sm sm:h-7" aria-label="New title" title="New title from the release; editable" value={f.nt ?? importTitle(rel.tracks[f.rel])} onChange={e => upd(k, { nt: e.target.value })} />
 										<ChannelBadge n={f.channels} />
 									</div>
 									<div className="mt-0.5 flex items-center text-xs text-slate-400"><span className="truncate">Was: {f.title}</span><CopyBtn text={f.title} title="Copy the old title" /></div>
 								</>
 							) : (
-								<div className="flex items-center gap-2"><span className="max-w-xs truncate text-slate-400" title={f.file}>{f.title}</span><ChannelBadge n={f.channels} /></div>
+								<div className="flex items-center gap-2"><span className="min-w-0 flex-1 truncate text-slate-400" title={f.file}>{f.title}</span><ChannelBadge n={f.channels} /></div>
 							)}
 						</td>
-						<td>{f.rel !== null && <Input type="text" inputMode="numeric" pattern="[0-9]*" disabled={!numbers} aria-label="Disc" className={`h-7 w-14 text-xs ${numbers ? '' : 'bg-slate-50 text-slate-400'}`} value={f.d ?? f.ad} onFocus={e => e.target.select()} onChange={e => upd(k, { d: e.target.value.replace(/\D/g, '') })} />}</td>
-						<td>{f.rel !== null && <Input type="text" inputMode="numeric" pattern="[0-9]*" disabled={!numbers} aria-label="Track" className={`h-7 w-14 text-xs ${numbers ? '' : 'bg-slate-50 text-slate-400'}`} value={f.t ?? f.at} onFocus={e => e.target.select()} onChange={e => upd(k, { t: e.target.value.replace(/\D/g, '') })} />}</td>
-						<td>
-							<select className={`h-8 w-full rounded-md border bg-white px-2 text-sm ${twice.has(f.file) ? 'border-rose-500' : ''}`} value={f.rel ?? ''} onChange={e => upd(k, { rel: e.target.value === '' ? null : +e.target.value, conf: 1, d: null, t: null, nt: undefined })}>
+						<td className="max-sm:block max-sm:py-0.5"><span className="mr-2 text-xs text-slate-500 sm:hidden">Disc</span>{f.rel !== null && <Input type="text" inputMode="numeric" pattern="[0-9]*" disabled={!numbers} aria-label="Disc" className={`h-9 w-14 text-xs sm:h-7 ${numbers ? '' : 'bg-slate-50 text-slate-400'}`} value={f.d ?? f.ad} onFocus={e => e.target.select()} onChange={e => upd(k, { d: e.target.value.replace(/\D/g, '') })} />}</td>
+						<td className="max-sm:block max-sm:py-0.5"><span className="mr-2 text-xs text-slate-500 sm:hidden">Track</span>{f.rel !== null && <Input type="text" inputMode="numeric" pattern="[0-9]*" disabled={!numbers} aria-label="Track" className={`h-9 w-14 text-xs sm:h-7 ${numbers ? '' : 'bg-slate-50 text-slate-400'}`} value={f.t ?? f.at} onFocus={e => e.target.select()} onChange={e => upd(k, { t: e.target.value.replace(/\D/g, '') })} />}</td>
+						<td className="max-sm:block max-sm:py-1">
+							<label className="mb-1 block text-xs text-slate-500 sm:hidden">Release track</label>
+							<select className={`h-10 w-full rounded-md border bg-white px-2 text-sm sm:h-8 ${twice.has(f.file) ? 'border-rose-500' : ''}`} value={f.rel ?? ''} onChange={e => upd(k, { rel: e.target.value === '' ? null : +e.target.value, conf: 1, d: null, t: null, nt: undefined })}>
 								<option value="">Skip (leave as is)</option>
 								{trackGroups(rel).map(g => {
 									const opts = g.tracks.map((t: any) => <option key={t.i} value={t.i}>{t.part_of ? '\u00a0\u00a0\u21b3' : (t.position || t.i + 1)}  {t.title}{t.duration ? ` (${mmss(t.duration)})` : ''}{t.channels ? ` · ${channelLabel(t.channels)}` : ''}</option>)
@@ -171,7 +172,7 @@ function AssignTable({ rel, files, twice, upd, numbers, ovr, setOvr }: { rel: an
 								})}
 							</select>
 						</td>
-						<td className="pl-2 pr-3 text-right">{f.rel === null ? <Badge variant="secondary">skip</Badge> : f.conf >= 0.6 ? <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100">match</Badge> : <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">check</Badge>}</td>
+						<td className="pl-2 pr-3 text-right max-sm:block max-sm:py-0.5 max-sm:text-left">{f.rel === null ? <Badge variant="secondary">skip</Badge> : f.conf >= 0.6 ? <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100">match</Badge> : <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">check</Badge>}</td>
 					</tr>
 					</Fragment>
 					)
@@ -204,7 +205,158 @@ function TitlesHint({ on }: { on: boolean }) {
 	)
 }
 
-export function DiscogsDialog({ a, onClose, done }: { a: Album | null; onClose: () => void; done: (path: string) => void }) {
+const HIDDEN_TAG_KEYS = new Set(['ACOUSTID_FINGERPRINT', 'ACOUSTID FINGERPRINT'])
+
+function tagEntries(tags: Record<string, string[]>): [string, string[]][] {
+	return Object.entries(tags).filter(([k, v]) => v.length && !HIDDEN_TAG_KEYS.has(k))
+}
+
+function tagText(tags: Record<string, string[]>): string {
+	return tagEntries(tags)
+		.map(([k, v]) => `${k}: ${v.join(', ')}`)
+		.join(' · ')
+}
+
+function TagRows({ tags }: { tags: Record<string, string[]> }) {
+	const rows = tagEntries(tags)
+	if (!rows.length) return null
+	return (
+		<div className="overflow-x-auto pb-0.5">
+			<dl className="w-max min-w-full space-y-0.5 text-xs leading-relaxed">
+				{rows.map(([k, v]) => (
+					<div key={k} className="flex items-baseline gap-3 whitespace-nowrap">
+						<dt className="shrink-0 font-mono text-[11px] font-medium uppercase tracking-wide text-slate-500" title={k}>{k}</dt>
+						<dd className="whitespace-nowrap">{v.join(', ')}</dd>
+					</div>
+				))}
+			</dl>
+		</div>
+	)
+}
+
+function MatchBadge({ method, score }: { method: string; score: number | null }) {
+	if (method === 'recording') return <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100">recording{score !== null ? ` ${score.toFixed(2)}` : ''}</Badge>
+	if (method === 'position') return <Badge className="bg-sky-100 text-sky-800 hover:bg-sky-100">position{score !== null ? ` ${score.toFixed(2)}` : ''}</Badge>
+	if (method === 'title') return <Badge className="bg-amber-100 text-amber-900 hover:bg-amber-100">title+duration</Badge>
+	return <Badge variant="secondary">unmatched</Badge>
+}
+
+export function IdentifyDialog({ a, onClose, done }: { a: Album | null; onClose: () => void; done: (path: string) => void }) {
+	const [plan, setPlan] = useState<IdentifyPlan | null>(null)
+	const [preview, setPreview] = useState<PlanApplyResult | null>(null)
+	const [busy, setBusy] = useState(false)
+	const [applying, setApplying] = useState(false)
+	const [what, setWhat] = useState('')
+	const [err, setErr] = useState('')
+	useEffect(() => { setPlan(null); setPreview(null); setErr(''); setBusy(false); setApplying(false) }, [a?.path])
+	if (!a) return null
+	const kept = plan ? plan.files.filter(f => f.method !== 'unmatched' && Object.keys(f.tags).length) : []
+	const skipped = plan ? plan.files.length - kept.length : 0
+	const moves = kept.filter(f => f.target !== f.relative)
+
+	async function identify() {
+		setBusy(true); setApplying(false); setWhat('Fingerprinting the audio with AcoustID…'); setErr(''); setPreview(null)
+		try {
+			const p = await post<IdentifyPlan>('/api/acoustid/identify', { path: a!.path })
+			setPlan(p)
+			try {
+				const dry = await post<PlanApplyResult>('/api/plan/apply', { plan: p, apply: false })
+				setPreview(dry)
+			} catch (e: any) { setPreview(null); setErr(e.message) }
+		} catch (e: any) { setPlan(null); setErr(e.message) }
+		setBusy(false)
+	}
+
+	async function apply() {
+		if (!plan) return
+		setBusy(true); setApplying(true); setWhat('Writing the identified tags…'); setErr('')
+		try {
+			const r = await post<PlanApplyResult>('/api/plan/apply', { plan, apply: true })
+			setPreview(r)
+			if (r.failures) {
+				setErr(`${r.failures} file${r.failures === 1 ? '' : 's'} failed — see the results below.`)
+			} else {
+				toast.success('Album identified and organized')
+				setBusy(false); setApplying(false); onClose(); done(a!.path)
+				return
+			}
+		} catch (e: any) { setErr(e.message) }
+		setBusy(false); setApplying(false)
+	}
+
+	return (
+		<Shell open onClose={onClose} wide="sm:max-w-[64rem]" title="Identify by audio fingerprint (AcoustID)" err={err}
+			save={apply} saveLabel={applying ? 'Applying…' : plan ? `Apply plan (${kept.length} of ${plan.files.length})` : 'Apply'}
+			saveDisabled={!plan || !kept.length || busy || applying} danger={applying}>
+			<div className="space-y-3 text-sm">
+				<p className="text-slate-600">
+					Fingerprints the audio, asks AcoustID which MusicBrainz release it matches, and shows the complete
+					tag-and-move plan before anything is written. Review every file, then apply.
+				</p>
+				<div>
+					<Button type="button" size="sm" className="bg-slate-800 text-white hover:bg-slate-700" disabled={busy} onClick={() => void identify()}>
+						{busy && !applying ? <RefreshCw className="size-3.5 animate-spin" /> : <Fingerprint className="size-3.5" />}
+						{plan ? 'Re-run identification' : 'Identify by fingerprint'}
+					</Button>
+				</div>
+				<div className="relative min-h-32">
+					{busy && <Busy text={what} />}
+					<div className={busy ? 'pointer-events-none opacity-50' : ''}>
+						{plan ? (
+							<>
+								<div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+									<span className="font-medium">{plan.release.artist} — {plan.release.title}</span>
+									<span className="text-xs text-slate-500">
+										{[plan.release.date, plan.release.id ? `MBID ${plan.release.id}` : ''].filter(Boolean).join(' · ')}
+									</span>
+									<span className="text-xs text-slate-500">
+										Confidence {Math.round(plan.confidence * 100)}% · {plan.match.recording} by recording
+										{plan.match.position ? ` · ${plan.match.position} by position` : ''}
+										{plan.match.title ? ` · ${plan.match.title} by title+duration` : ''}
+										{plan.match.unmatched ? ` · ${plan.match.unmatched} unmatched` : ''}
+										{plan.match.mean_score !== null ? ` · mean score ${plan.match.mean_score.toFixed(2)}` : ''}
+									</span>
+								</div>
+								{skipped > 0 && <p className="mb-2 text-xs text-amber-700">{skipped} file{skipped === 1 ? ' is' : 's are'} unmatched and will be left untouched.</p>}
+								{moves.length > 0 && <p className="mb-2 text-xs text-slate-500">{moves.length} file{moves.length === 1 ? '' : 's'} will move into the organized layout.</p>}
+								<div className="max-h-[50vh] overflow-y-auto rounded-lg border">
+									{/* One stacked layout at every width (ADR 0131): the four-column table crushed paths on phones, and separate mobile/desktop markup drifted. */}
+									<div className="divide-y">
+										{plan.files.map((f, i) => {
+											const dry = preview?.results?.[i]
+											const failed = dry?.result === 'FAIL'
+											return (
+												<div key={f.path + i} className={`space-y-1.5 px-3 py-2.5 ${f.method === 'unmatched' ? 'text-slate-400' : ''} ${failed ? 'bg-rose-50' : ''}`}>
+													<div className="flex items-start justify-between gap-2">
+														<span className="min-w-0 break-all font-mono text-xs" title={f.relative}>{f.relative}</span>
+														<MatchBadge method={f.method} score={f.score} />
+													</div>
+													{f.method !== 'unmatched' && <TagRows tags={f.tags} />}
+													{f.method !== 'unmatched' && <p className="break-all font-mono text-[11px] text-slate-500">{f.target === f.relative ? 'Stays in place' : `→ ${f.target}`}</p>}
+													{failed && dry?.error && <p className="break-all text-xs text-rose-700">{dry.error}</p>}
+												</div>
+											)
+										})}
+									</div>
+								</div>
+								{preview && !applying && <p className="mt-2 text-xs text-slate-500">Dry-run: {preview.failures ? `${preview.failures} problem${preview.failures === 1 ? '' : 's'}` : 'no problems'} — applying writes only the matched files above.</p>}
+								{preview?.results?.some(r => r.result === 'FAIL') && (
+									<ul className="mt-2 space-y-0.5 text-xs text-rose-600">
+										{preview.results.filter(r => r.result === 'FAIL').map((r, i) => <li key={i} className="break-all">{r.path}: {r.error}</li>)}
+									</ul>
+								)}
+							</>
+						) : (
+							<p className="py-6 text-center text-slate-500">No identification yet. Run it to fingerprint the audio and match a MusicBrainz release.</p>
+						)}
+					</div>
+				</div>
+			</div>
+		</Shell>
+	)
+}
+
+export function DiscogsDialog({ a, onClose, done, openIdentify }: { a: Album | null; onClose: () => void; done: (path: string) => void; openIdentify?: () => void }) {
 	const [q, setQ] = useState(''), [rows, setRows] = useState<any[] | null>(null), [sort, setSort] = useState<Sort>({ key: '', dir: 1 })
 	const [rel, setRel] = useState<any>(null), [rid, setRid] = useState(''), [files, setFiles] = useState<any[]>([]), [busy, setBusy] = useState(false), [applying, setApplying] = useState(false), [what, setWhat] = useState(''), [err, setErr] = useState(''), [titles, setTitles] = useState(true), [ovr, setOvr] = useState<Record<string, Ovr>>({})
 	const token = useRef<object>({})
@@ -259,12 +411,18 @@ export function DiscogsDialog({ a, onClose, done }: { a: Album | null; onClose: 
 				<Button size="sm" className="bg-slate-800 text-white hover:bg-slate-700" type="submit" disabled={busy}>{busy && <RefreshCw className="size-3.5 animate-spin" />}Search Discogs</Button>
 			</form>
 			<AlbumFacts a={a} id="Discogs ID" />
+			{openIdentify && (
+				<div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-2 py-1.5 text-xs text-slate-600">
+					<span>Tags too unreliable to search by?</span>
+					<Button type="button" size="xs" variant="outline" onClick={openIdentify}><Fingerprint className="size-3.5" />Identify by fingerprint</Button>
+				</div>
+			)}
 			<div className="relative min-h-48">
 			{busy && <Busy text={what} />}
 			<div className={`mt-4 max-h-[60vh] overflow-y-auto ${busy ? 'pointer-events-none opacity-50' : ''}`}>
 				{rel ? (
 					<>
-						<div className="mb-3 flex items-center gap-3 text-sm"><div className="min-w-0 flex-1"><span className="font-medium">{rel.artist} - {rel.title}</span> <span className="text-slate-500">{rel.year} · {rel.tracks.length} tracks on release · {files.length} files</span></div><SortButton onClick={() => setFiles(byNumbers(files))} /><TitlesCheck on={titles} set={setTitles} /></div>
+						<div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm"><div className="min-w-0 flex-1 basis-full sm:basis-auto"><span className="font-medium">{rel.artist} - {rel.title}</span> <span className="text-slate-500">{rel.year} · {rel.tracks.length} tracks on release · {files.length} files</span></div><SortButton onClick={() => setFiles(byNumbers(files))} /><TitlesCheck on={titles} set={setTitles} /></div>
 						<AssignTable rel={rel} files={files} twice={twice} upd={upd} numbers={titles} ovr={ovr} setOvr={setOvr} />
 						<TitlesHint on={titles} />
 						<div className="mt-3 text-xs text-slate-500">Always written from Discogs: DISCOGS_RELEASE_ID, ALBUMARTIST, ALBUM, CATALOGNUMBER, ALBUM_FORMAT (each unless its _OVERRIDE tag is set), COMPOSER, PRODUCER, ENGINEER, the other credit tags and the DISCOGS_* tags.<br />Written only where a file has none: a cover, and ARTIST while “Import song titles” is off.</div>
@@ -291,7 +449,7 @@ function AlbumFacts({ a, id }: { a: Album; id: 'Discogs ID' | 'MusicBrainz ID' }
 // ---- MusicBrainz release search ----
 const L = ({ kind, id, text }: { kind: string; id: string; text: string }) => <a className="text-sky-700 underline" href={`https://musicbrainz.org/${kind}/${id}`} target="_blank" rel="noopener">{text}</a>
 
-export function MbDialog({ a, onClose, done }: { a: Album | null; onClose: () => void; done: (path: string) => void }) {
+export function MbDialog({ a, onClose, done, openIdentify }: { a: Album | null; onClose: () => void; done: (path: string) => void; openIdentify?: () => void }) {
 	const [q, setQ] = useState(''), [rows, setRows] = useState<any[] | null>(null), [sort, setSort] = useState<Sort>({ key: '', dir: 1 })
 	const [rel, setRel] = useState<any>(null), [busy, setBusy] = useState(false), [applying, setApplying] = useState(false), [what, setWhat] = useState(''), [err, setErr] = useState(''), [files, setFiles] = useState<any[]>([]), [titles, setTitles] = useState(false), [ovr, setOvr] = useState<Record<string, Ovr>>({})
 	useEffect(() => {
@@ -331,6 +489,12 @@ export function MbDialog({ a, onClose, done }: { a: Album | null; onClose: () =>
 				<Button size="sm" className="bg-slate-800 text-white hover:bg-slate-700" type="submit" disabled={busy}>{busy && <RefreshCw className="size-3.5 animate-spin" />}Search MusicBrainz</Button>
 			</form>
 			<AlbumFacts a={a} id="MusicBrainz ID" />
+			{openIdentify && (
+				<div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-2 py-1.5 text-xs text-slate-600">
+					<span>Tags too unreliable to search by?</span>
+					<Button type="button" size="xs" variant="outline" onClick={openIdentify}><Fingerprint className="size-3.5" />Identify by fingerprint</Button>
+				</div>
+			)}
 			<div className="relative min-h-48">
 			{busy && <Busy text={what} />}
 			<div className={`mt-4 max-h-[60vh] overflow-y-auto ${busy ? 'pointer-events-none opacity-50' : ''}`}>

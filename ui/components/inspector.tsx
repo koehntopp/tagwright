@@ -1,10 +1,11 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { ChartColumn, Check, ChevronDown, Copy, Ellipsis, Fingerprint, FileText, Loader2, Mic, ClipboardPaste, Pause, Pencil, Play, RefreshCw, Tags, Trash2, OctagonX, TriangleAlert, Upload, Volume2 } from 'lucide-react'
+import { ChartColumn, Check, ChevronDown, Copy, Ellipsis, Fingerprint, FileText, Loader2, Mic, ClipboardPaste, Pause, Pencil, Play, RefreshCw, Search, Sparkles, Tags, Trash2, OctagonX, TriangleAlert, Upload, Volume2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { flagOf } from '@/lib/flags'
 import { Album, CoverItem, Covers, Job, LogLine, TrackFile, api, channelLabel, coverUrl, fmtBytes, mmss, title } from '@/lib/api'
 
@@ -244,12 +245,14 @@ type Props = {
 	openAlbum: () => void
 	openDiscogs: () => void
 	openMb: () => void
+	openIdentify: () => void
 	openLyrics: (file: string) => void
 	playing: string | null
 	play: (f: TrackFile) => void
 	delCover: () => void  // front cover, with confirmation
 	delArtwork: (type: number, index: number) => void
 	putCover: (f: File, type?: number, index?: number) => void
+	applyArtwork: (url: string, kind: string, type?: number, disc?: number) => Promise<void>
 	coverBusy?: boolean  // a cover is being processed (scaled and embedded)
 	coverTick: number
 	coverDisc?: number  // the disc the cover fields show and edit; undefined: all discs (ADR 0098)
@@ -258,6 +261,17 @@ type Props = {
 
 const STEP_ICON: Record<string, typeof Check> = { 'Dynamic range': ChartColumn, ReplayGain: Volume2, Fingerprints: Fingerprint, 'Tags and cover': Tags, Lyrics: Mic, Filenames: FileText }
 const OPTIONAL_STEP = 'Lyrics'  // ADR 0054
+// Steps that measure the audio and also run on a Needs input album (ADR 0051)
+const MEASURE_STEPS = ['Dynamic range', 'ReplayGain', 'Fingerprints']
+// What running one step does (ADR 0133): the step dialog's explanation, kept next to the icons
+const STEP_WHAT: Record<string, string> = {
+	'Dynamic range': 'Measures every track with drcalc and writes DYNAMIC_RANGE, plus the album ALBUM_DR. If ALBUM_DR changes, Tags and cover is refreshed so VERSION stays current. It measures audio only, so it can run before a Discogs release is assigned.',
+	ReplayGain: 'Measures loudness with rsgain and writes the ReplayGain tags for the album and its tracks. It measures audio only, so it can run before a Discogs release is assigned.',
+	Fingerprints: 'Computes an AcoustID fingerprint for every track (fpscan, with fpcalc for Opus) and writes ACOUSTID_FINGERPRINT. It measures audio only, so it can run before a Discogs release is assigned.',
+	'Tags and cover': 'Writes the Discogs-led tags (artist, album artist, album, catalogue number, format, VERSION) from the assigned release, and scales embedded covers down to the maximum size in Settings. It does not fetch or enlarge a cover.',
+	Lyrics: 'Looks lyrics up on lrclib.net: a synced LRC first, plain text for tracks that have none. Existing synced lyrics are kept; plain-text tracks are checked again for a synced version. Lyrics are optional for Fixed and for the move.',
+	Filenames: 'Renames the files to the layout names for their current tags. It changes no tags.',
+}
 
 const TONES = {
 	error: ['border-rose-200 bg-rose-50 text-rose-900', 'text-rose-700'],
@@ -272,7 +286,7 @@ function NoteBox({ tone, label, action, children }: { tone: keyof typeof TONES; 
 	const Icon = tone === 'error' ? OctagonX : TriangleAlert
 	return (
 		<div className={`flex items-start gap-3 rounded-xl border px-3 py-1.5 text-[13px] ${box}`}>
-			<div className={`flex w-32 shrink-0 items-center gap-1.5 text-xs font-medium uppercase leading-5 tracking-wider ${head}`}><Icon className="size-3.5 shrink-0" />{label}</div>
+			<div className={`flex w-24 shrink-0 items-center gap-1.5 text-xs font-medium uppercase leading-5 tracking-wider sm:w-32 ${head}`}><Icon className="size-3.5 shrink-0" />{label}</div>
 			<div className="min-w-0 flex-1 space-y-0.5 leading-5">{children}</div>
 			{action || null}
 		</div>
@@ -285,6 +299,7 @@ const versionLine = (album: string, version: string) => album + (version && !alb
 export function Inspector(p: Props) {
 	const { a, job } = p
 	const [stepSel, setStep] = useState<number | null>(null)
+	const [stepInfo, setStepInfo] = useState<number | null>(null)  // the open step's details dialog (ADR 0133)
 	const [tracksOpen, setTracksOpen] = useState(true)
 	const [logOpen, setLogOpen] = useState(false)
 	const [menu, setMenu] = useState(false)  // the front cover's menu
@@ -354,6 +369,66 @@ export function Inspector(p: Props) {
 	const box = allDiscs && ((covers.box?.length ?? 0) > 0 || covers.front.length > 1)
 	const boxStandIn = box && !covers.box?.length ? covers.front[0] : undefined  // disc 1's front, what folder.jpg shows
 	const putFront = (f: File, i?: number) => box ? p.putCover(f, BOX_TYPE, i) : p.putCover(f, COVER_TYPE.front, i)
+	const [suggest, setSuggest] = useState<{ kind: CoverKind; busy: boolean; list: any[]; sources: string[] } | null>(null)
+	const findArtwork = async (kind: CoverKind) => {
+		if (suggest?.busy) return
+		setSuggest({ kind, busy: true, list: [], sources: [] })
+		try {
+			const r = await api<{ candidates: any[]; sources: string[] }>('/api/artwork/suggest?path=' + encodeURIComponent(a.path))
+			setSuggest({ kind, busy: false, list: r.candidates ?? [], sources: r.sources ?? [] })
+			if (!r.candidates?.length) toast.info('No artwork suggestions found for this album')
+		} catch (e: any) { setSuggest(null); toast.error(e.message) }
+	}
+	const pickArtwork = async (c: any) => {
+		const type = box && suggest?.kind === 'front' ? BOX_TYPE : COVER_TYPE[suggest?.kind ?? 'front']
+		try { await p.applyArtwork(c.url, c.kind, type, p.coverDisc) } catch { /* the page toasts */ }
+		setSuggest(null)
+	}
+	// Step details and the individual fix (ADR 0133): a tap on a partial or open step opens the
+	// dialog; a finished step keeps the click-to-mark-tracks behaviour, and double-click still
+	// runs a finished step alone on desktop.
+	const openStep = (i: number) => {
+		const s = a.steps[i]
+		setStep(stepSel === i ? null : i); setTracksOpen(true)
+		if (!s.done || s.partial) setStepInfo(i)
+	}
+	const runOnly = (name: string) => { setStepInfo(null); p.run(name) }
+	const infoIdx = stepInfo
+	const info = infoIdx !== null ? a.steps[infoIdx] : null
+	const infoCoverIssue = a.issues.find(i => i.action === 'cover')
+	const infoCoverPartial = !!info && info.name === 'Tags and cover' && info.partial
+	const infoPlain = info?.name === 'Lyrics' ? a.files.filter(f => f.lyrics === 'txt') : []
+	const infoFails = infoIdx !== null ? a.files.filter(f => !f.checks[infoIdx]) : []
+	const infoTracks = info?.name === 'Lyrics' && info.partial ? infoPlain : infoFails
+	const infoMissing = info ? a.missing?.find(m => m.step === info.name) : undefined
+	const infoRunOk = !!info && job.state !== 'running' && (a.status !== 'needs' || MEASURE_STEPS.includes(info.name))
+	const infoRunWhy = !info ? '' : job.state === 'running' ? 'A job is already running.'
+		: a.status === 'needs' && !MEASURE_STEPS.includes(info.name)
+			? 'This step cannot run yet: fix the blocking problems listed above first. Only Dynamic range, ReplayGain and Fingerprints measure audio and can run on a Needs input album.'
+			: ''
+	const infoHeadline = !info ? ''
+		: spinning(info.name) ? 'Running now…'
+		: info.partial
+			? info.name === 'Lyrics'
+				? `Done, but ${infoPlain.length} of ${a.tracks} tracks have plain text only — no timestamps to sing along to.`
+				: 'The tags are done; the cover is what keeps this step yellow.'
+		: !info.done
+			? infoMissing ? `${infoMissing.label}: ${infoMissing.count} of ${infoMissing.of} tracks.` : 'Not done yet.'
+			: 'Done.'
+	const runBtn = info ? (
+		<Button key="run" variant={infoCoverPartial ? 'outline' : 'default'} disabled={!infoRunOk}
+			className={`min-h-11 sm:min-h-9 ${infoCoverPartial ? '' : 'bg-slate-800 text-white hover:bg-slate-700'}`}
+			onClick={() => runOnly(info.name)}>
+			Run {info.name.replace(' and ', ' & ')} only
+		</Button>
+	) : null
+	// The selected step's strip above its marked tracks (ADR 0133): marking tracks changes
+	// nothing on disk, so the box says what the step is, how many tracks pass it, and opens
+	// the same details dialog the partial/open steps use.
+	const selStep = stepSel !== null ? a.steps[stepSel] : null
+	const selPass = stepSel !== null ? a.files.filter(f => f.checks[stepSel]).length : 0
+	const selFails = stepSel !== null ? a.files.filter(f => !f.checks[stepSel]) : []
+	const selPlain = selStep?.name === 'Lyrics' ? a.files.filter(f => f.lyrics === 'txt') : []
 	return (
 		<div className="space-y-5 p-6">
 			<div className="min-w-0 space-y-1">
@@ -378,11 +453,17 @@ export function Inspector(p: Props) {
 						<button onClick={p.openDiscogs} title="Change the Discogs release" className="mr-1"><Pencil className="size-3" /></button>
 						<IdBadge l="MB" v={a.mbid} q={searchQuery(a)} />
 						<button onClick={p.openMb} title="Choose the MusicBrainz release" className="mr-1"><Pencil className="size-3" /></button>
+						{(!a.discogs || !a.mbid) && (
+							<button onClick={p.openIdentify} title="Identify this album from its audio fingerprints (AcoustID → MusicBrainz)"
+								className="inline-flex h-5 items-center gap-1 rounded-full bg-emerald-100 px-2.5 text-[11px] font-medium text-emerald-900 hover:bg-emerald-200">
+								<Fingerprint className="size-3" />Identify by fingerprint
+							</button>
+						)}
 						{a.dr && <Pill className="bg-emerald-100 text-emerald-800" title="Album dynamic range">DR{a.dr}</Pill>}
 					</div>
 			</div>
 			{(covers.discs?.length ?? 0) > 1 && <DiscSwitch discs={covers.discs ?? []} disc={p.coverDisc} choose={p.setCoverDisc} />}
-			<div className="grid grid-cols-4 gap-2">
+			<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
 				<CoverField kind="front" label={box ? 'Box Cover' : 'Front Cover'} items={box ? covers.box ?? [] : covers.front}
 					fallback={boxStandIn ? boxStandIn.url : !box && p.coverDisc === undefined && !covers.front.length && a.cover && !a.cover.embedded ? coverUrl(a) : undefined}
 					fallbackSize={boxStandIn ? `${boxStandIn.w}×${boxStandIn.h}` : a.cover ? `${a.cover.w}×${a.cover.h}` : undefined}
@@ -392,14 +473,9 @@ export function Inspector(p: Props) {
 					inputRef={fileRef} rootRef={coverRef}
 					menuOpen={menu} toggleMenu={() => setMenu(m => !m)} paste={() => void pasteCover(f => putFront(f), coverRef)} onEnlarge={url => setBig(url)}
 					search={<>
-						<a role="menuitem" className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-slate-100" onClick={() => setMenu(false)} href={`https://covers.musichoarders.xyz/?${new URLSearchParams({ artist: a.artist || '', album: title(a) })}`} target="_blank" rel="noopener">
-							{/* eslint-disable-next-line @next/next/no-img-element */}
-							<img src="/static/musichoarders.svg" alt="" className="size-4 rounded-sm bg-slate-800 p-px" />Search musichoarders
-						</a>
-						<a role="menuitem" className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-slate-100" onClick={() => setMenu(false)} href={`https://albumartexchange.com/covers?${new URLSearchParams({ q: [a.artist, title(a)].filter(Boolean).join(' '), fltr: 'ALL', sort: 'SCORE', status: '', size: 'any' })}`} target="_blank" rel="noopener">
-							{/* eslint-disable-next-line @next/next/no-img-element */}
-							<img src="/static/albumartexchange.ico" alt="" className="size-4 rounded-sm" />Search albumartexchange
-						</a>
+						<button role="menuitem" className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-slate-100" onClick={() => { setMenu(false); void findArtwork('front') }}>
+							<Search className="size-4 text-slate-500" />Search images
+						</button>
 					</>} />
 				<CoverField kind="back" label="Back Cover" items={covers.back} busy={!!p.coverBusy}
 					put={(f, i) => p.putCover(f, COVER_TYPE.back, i)} remove={i => p.delArtwork(COVER_TYPE.back, i)} askRemove={() => {}} onEnlarge={url => setBig(url)} />
@@ -408,17 +484,51 @@ export function Inspector(p: Props) {
 				<CoverField kind="media" label="Media" items={covers.media} busy={!!p.coverBusy}
 					put={(f, i) => p.putCover(f, COVER_TYPE.media, i)} remove={i => p.delArtwork(COVER_TYPE.media, i)} askRemove={() => {}} onEnlarge={url => setBig(url)} />
 			</div>
-			<div className="flex gap-2">
-				<Button className="flex-1 bg-slate-800 text-white hover:bg-slate-700" onClick={() => p.openEditor('album')}>Tag Editor</Button>
-				<Button className={`flex-1 ${running ? 'border-rose-600 bg-rose-600 text-white disabled:opacity-100' : ''}`} variant="outline" disabled={a.status === 'needs' || job.state === 'running'} onClick={() => p.run()}>{running ? 'Running…' : 'Run fixes'}</Button>
-				<Button className="flex-1" variant="outline" disabled={p.inLibrary || a.status !== 'fixed' || a.issues.some(i => i.level === 'ingest') || mbMismatch.length > 0 || job.state === 'running'} title={p.inLibrary ? 'This album is already in the library' : mbMismatch.length ? `${mbMismatch[0]} Fix the release before moving.` : undefined} onClick={p.move}>Move to library</Button>
+			<div className="mt-2 flex flex-wrap items-center gap-1.5">
+				{(['front', 'back'] as CoverKind[]).map(kind => (
+					<Button key={kind} size="xs" variant="outline" disabled={suggest?.busy || !!p.coverBusy} onClick={() => void findArtwork(kind)} title={`Find ${kind} cover suggestions from Cover Art Archive, Discogs, iTunes, Amazon, general image search and the cover boards`}>
+						<Sparkles className="size-3.5" />Find {kind} artwork{suggest?.busy && suggest.kind === kind ? '…' : ''}
+					</Button>
+				))}
+				<span className="text-[11px] text-slate-400">Suggestions only — nothing is embedded until you pick one.</span>
+			</div>
+			{suggest && (
+				<div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-2">
+					<div className="mb-1 flex items-center gap-2 text-xs text-slate-500">
+						<span className="font-medium capitalize">{suggest.kind} suggestions</span>
+						{suggest.busy ? <span className="inline-flex items-center gap-1"><Loader2 className="size-3 animate-spin" />Searching sources…</span>
+							: <span>{suggest.list.length} found{suggest.sources.length ? ` · ${suggest.sources.join(', ')}` : ''}</span>}
+						<button type="button" onClick={() => setSuggest(null)} className="ml-auto rounded px-1.5 text-slate-500 hover:bg-white" title="Close suggestions">✕</button>
+					</div>
+					{suggest.busy ? <div className="py-3 text-center text-xs text-slate-400">Asking Cover Art Archive, Discogs and the cover boards…</div>
+						: suggest.list.length ? (
+							<div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+								{suggest.list.map((c: any, i: number) => (
+									<button key={c.sha256 || i} type="button" disabled={!!p.coverBusy} onClick={() => void pickArtwork(c)} title={`Use this ${c.kind} cover (${c.w}×${c.h}) from ${c.source}`}
+										className="group relative overflow-hidden rounded-lg border border-slate-200 bg-white text-left hover:ring-2 hover:ring-slate-800 disabled:opacity-50">
+										{/* eslint-disable-next-line @next/next/no-img-element */}
+										<img src={c.url} alt={`${c.kind} cover from ${c.source}`} loading="lazy" className="aspect-square w-full object-cover" />
+										<span className="block px-1.5 py-1 text-[10px] leading-tight text-slate-600">
+											<span className="block truncate font-medium">{c.source}</span>
+											<span className="tabular-nums">{c.w}×{c.h} · {fmtBytes(c.bytes)}</span>
+										</span>
+									</button>
+								))}
+							</div>
+						) : <div className="py-3 text-center text-xs text-slate-400">No candidates — try the manual board search in the cover menu.</div>}
+				</div>
+			)}
+			<div className="grid grid-cols-2 gap-2 sm:flex">
+				<Button className="min-h-11 flex-1 bg-slate-800 text-white hover:bg-slate-700 lg:min-h-9" onClick={() => p.openEditor('album')}>Tag Editor</Button>
+				<Button className={`min-h-11 flex-1 lg:min-h-9 ${running ? 'border-rose-600 bg-rose-600 text-white disabled:opacity-100' : ''}`} variant="outline" disabled={a.status === 'needs' || job.state === 'running'} onClick={() => p.run()}>{running ? 'Running…' : 'Run fixes'}</Button>
+				<Button className="col-span-2 min-h-11 flex-1 sm:col-span-1 lg:min-h-9" variant="outline" disabled={p.inLibrary || a.status !== 'fixed' || a.issues.some(i => i.level === 'ingest') || mbMismatch.length > 0 || job.state === 'running'} title={p.inLibrary ? 'This album is already in the library' : mbMismatch.length ? `${mbMismatch[0]} Fix the release before moving.` : undefined} onClick={p.move}>Move to library</Button>
 			</div>
 
 			{a.issues.map(i => (
 				<NoteBox key={i.text} tone={i.level === 'error' ? 'error' : i.level === 'info' ? 'info' : 'warn'} label={i.level === 'error' ? 'Problem' : i.level === 'info' ? 'Note' : 'Warning'}
 					action={i.action && (
-						<Button size="xs" variant="outline" onClick={() => ({ search: p.openDiscogs, album: () => p.openEditor('album'), tracks: () => p.openEditor('tracks'), cover: () => fileRef.current?.click() } as Record<string, () => void>)[i.action!]()}>
-							{{ search: 'Search', album: 'Tag Editor', tracks: 'Tag Editor', cover: 'Upload' }[i.action]}
+						<Button size="xs" variant="outline" onClick={() => ({ search: p.openDiscogs, identify: p.openIdentify, album: () => p.openEditor('album'), tracks: () => p.openEditor('tracks'), cover: () => void findArtwork('front') } as Record<string, () => void>)[i.action!]()}>
+							{{ search: 'Search', identify: 'Identify', album: 'Tag Editor', tracks: 'Tag Editor', cover: 'Fix' }[i.action]}
 						</Button>
 					)}>
 					{i.text}
@@ -461,7 +571,7 @@ export function Inspector(p: Props) {
 					...(versions.length > 0 ? [['In your library', versions.map(v => <span key={v.path} className="block break-words text-xs" title={v.path}>{versionLine(v.album, v.version)}</span>)] as const] : []),
 				] as const).map(([label, lines]) => (
 					<div key={label} className="flex items-baseline gap-3">
-						<div className="w-32 shrink-0 text-xs font-medium uppercase tracking-wider text-slate-500">{label}</div>
+						<div className="w-24 shrink-0 text-xs font-medium uppercase tracking-wider text-slate-500 sm:w-32">{label}</div>
 						<div className="min-w-0 flex-1 space-y-0.5">{lines}</div>
 					</div>
 				))}
@@ -469,11 +579,15 @@ export function Inspector(p: Props) {
 
 			<div>
 				<h4 className="mb-2 text-xs font-medium uppercase tracking-wider text-slate-500">Pipeline</h4>
-				<ol className="grid grid-cols-6 gap-1 text-center text-[11px] leading-tight">
+				<ol className="flex gap-1 overflow-x-auto pb-1 text-center text-[11px] leading-tight [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
 					{a.steps.map((s, i) => {
 						const Icon = STEP_ICON[s.name] ?? Check, busy = spinning(s.name)
 						return (
-							<li key={s.name} title={(s.note ? s.note + ' ' : '') + 'Double-click to run only this step.'} className="relative cursor-pointer select-none" onClick={() => { setStep(stepSel === i ? null : i); setTracksOpen(true) }} onDoubleClick={() => { if ((a.status !== 'needs' || ['Dynamic range', 'ReplayGain', 'Fingerprints'].includes(s.name)) && job.state !== 'running') p.run(s.name) }}>
+							<li key={s.name} role="button" tabIndex={0} aria-label={`${s.name.replace(' and ', ' & ')}: ${s.partial ? 'done but partial — tap for details and the fix' : !s.done ? 'open — tap for details and the fix' : 'done — tap to mark its tracks'}`}
+								title={(s.note ? s.note + ' ' : '') + (!s.done || s.partial ? 'Click for details and the fix for this step.' : 'Click to mark its tracks. Double-click to run only this step.')}
+								className="relative min-w-[4.5rem] flex-1 cursor-pointer select-none rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+								onClick={() => openStep(i)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openStep(i) } }}
+								onDoubleClick={() => { if ((a.status !== 'needs' || MEASURE_STEPS.includes(s.name)) && job.state !== 'running') { setStepInfo(null); p.run(s.name) } }}>
 								{i > 0 && <span aria-hidden className="absolute right-1/2 top-[17px] -z-0 h-0.5 w-full bg-slate-200" />}
 								<div className={`relative z-10 mx-auto mb-1 grid size-9 place-items-center rounded-full ${busy ? 'bg-sky-500 text-white ring-2 ring-sky-300' : s.done ? (s.partial ? 'bg-amber-400 text-amber-950' : 'bg-emerald-500 text-white') : `border bg-white text-slate-400 ${s.name === OPTIONAL_STEP ? 'border-dashed' : ''}`}`}>
 									{busy ? <RefreshCw className="size-[18px] animate-spin" /> : <Icon className="size-[18px]" />}
@@ -497,6 +611,30 @@ export function Inspector(p: Props) {
 					<ChevronDown className={`ml-auto size-4 transition ${tracksOpen ? 'rotate-180' : ''}`} />
 				</CollapsibleTrigger>
 				<CollapsibleContent className="px-4 pb-3">
+					{selStep && (
+						<div className="mb-2 space-y-1 rounded-lg bg-white/70 px-3 py-2 text-xs leading-relaxed text-slate-700">
+							<div className="flex flex-wrap items-center gap-2">
+								<span className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Selected step</span>
+								<span className="font-medium text-slate-900">{selStep.name.replace(' and ', ' & ')}</span>
+								<Pill className={selStep.partial ? 'bg-amber-100 text-amber-900' : !selStep.done ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-800'}>
+									{spinning(selStep.name) ? 'Running' : selStep.partial ? 'Done, but partial' : selStep.done ? 'Done' : 'Open'}
+								</Pill>
+								<span className="tabular-nums text-slate-500">{selPass} of {a.tracks} tracks pass</span>
+								<button type="button" className="ml-auto min-h-8 rounded-full border border-slate-300 bg-white px-3 py-1 font-medium hover:bg-slate-50 sm:min-h-7" onClick={() => setStepInfo(stepSel)}>Details &amp; fix</button>
+								<button type="button" aria-label="Clear step selection" title="Clear selection" className="grid size-8 shrink-0 place-items-center rounded-full text-slate-400 hover:bg-white hover:text-slate-700" onClick={() => setStep(null)}>✕</button>
+							</div>
+							<p>{STEP_WHAT[selStep.name]}</p>
+							{selStep.name === 'Lyrics' && <p className="text-slate-500">{a.lyrics.synced} synced · {a.lyrics.plain} plain · {a.lyrics.instrumental} instrumental · {a.lyrics.missing} missing</p>}
+							{selStep.note && <p className="text-amber-700">{selStep.note}</p>}
+							{selStep.name === 'Lyrics' && selStep.partial && selPlain.length > 0 && (
+								<p><span className="font-medium text-amber-700">Plain text only:</span> {selPlain.map(f => f.title).slice(0, 4).join(', ')}{selPlain.length > 4 ? ` +${selPlain.length - 4} more` : ''} — amber ✓ below; run Lyrics to look for synced versions.</p>
+							)}
+							{selFails.length > 0 && (
+								<p><span className="font-medium text-rose-600">Still missing:</span> {selFails.map(f => f.title).slice(0, 4).join(', ')}{selFails.length > 4 ? ` +${selFails.length - 4} more` : ''} — marked ✗ below.</p>
+							)}
+							<p className="text-slate-400">Marking tracks only changes this view; nothing is written to the files.</p>
+						</div>
+					)}
 					<ul className="max-h-80 overflow-y-auto">
 						{a.files.map(f => {
 							const [lt, lc, lh] = LY[f.lyrics] || LY.none
@@ -512,7 +650,7 @@ export function Inspector(p: Props) {
 									{stepSel !== null && (f.checks[stepSel]
 										? <span className={`font-semibold ${f.lyrics === 'txt' && a.steps[stepSel].name === 'Lyrics' ? 'text-amber-500' : 'text-emerald-600'}`}>✓</span>
 										: <span className="font-semibold text-rose-600">✗</span>)}
-									{f.format && <Pill title={f.format.includes('/') ? 'Sample rate in kHz / bit depth' : 'Sample rate in kHz'} className="w-[4.5rem] shrink-0 border border-slate-200 bg-white tabular-nums text-slate-700">{f.format}</Pill>}
+									{f.format && <Pill title={f.format.includes('/') ? 'Sample rate in kHz / bit depth' : 'Sample rate in kHz'} className="w-[4.5rem] shrink-0 border border-slate-200 bg-white tabular-nums text-slate-700 max-sm:hidden">{f.format}</Pill>}
 									<Pill className={`w-12 shrink-0 ${f.dr ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-500'}`}>{f.dr ? 'DR' + f.dr : 'DR —'}</Pill>
 									<Pill title={lh} className={`w-10 shrink-0 ${lc}`}>{lt}</Pill>
 									<button className="shrink-0 rounded-full p-1 hover:bg-white" title="Edit lyrics" onClick={() => p.openLyrics(f.file)}><Pencil className="size-3" /></button>
@@ -535,6 +673,59 @@ export function Inspector(p: Props) {
 					</div>
 				</CollapsibleContent>
 			</Collapsible>
+
+			{info && (
+				<Dialog open onOpenChange={o => !o && setStepInfo(null)}>
+					<DialogContent className="sm:max-w-[32rem]">
+						<DialogHeader>
+							<DialogTitle>{info.name.replace(' and ', ' & ')}</DialogTitle>
+							<DialogDescription>{infoHeadline}</DialogDescription>
+						</DialogHeader>
+						<div className="space-y-3">
+							<div className="flex flex-wrap items-center gap-2">
+								<Pill className={info.partial ? 'bg-amber-100 text-amber-900' : !info.done ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-800'}>
+									{spinning(info.name) ? 'Running' : info.partial ? 'Done, but partial' : info.done ? 'Done' : 'Open'}
+								</Pill>
+								{info.name === 'Lyrics' && <span className="text-xs text-slate-500">{a.lyrics.synced} synced · {a.lyrics.plain} plain · {a.lyrics.instrumental} instrumental · {a.lyrics.missing} missing</span>}
+							</div>
+							<p className="leading-relaxed text-slate-700">{STEP_WHAT[info.name]}</p>
+							{infoCoverPartial && (
+								<div className="space-y-1 rounded-lg bg-amber-50 p-3 text-amber-950">
+									<p className="font-medium">Current cover: {a.cover ? `${a.cover.w}×${a.cover.h}${a.cover.embedded ? ' (embedded)' : ' (folder image)'}` : 'none'}</p>
+									<p>{infoCoverIssue?.text || info.note}</p>
+									<p className="text-amber-900">The minimum is set under Settings → General → Minimum/Maximum cover size (0 turns the minimum off). This yellow step does not block Run fixes; it blocks <span className="font-medium">Move to library</span> until a big enough cover is embedded. Running Tags and cover alone will not enlarge or replace it — pick a larger cover instead.</p>
+								</div>
+							)}
+							{infoTracks.length > 0 && (
+								<div>
+									<div className="mb-1 text-xs font-medium uppercase tracking-wider text-slate-500">
+										{info.name === 'Lyrics' && info.partial ? `Plain text only (${infoTracks.length})` : `Still missing (${infoTracks.length})`}
+									</div>
+									<ul className="max-h-44 space-y-0.5 overflow-y-auto rounded-lg bg-slate-50 p-2 font-mono text-xs">
+										{infoTracks.map(f => <li key={f.file} className="truncate" title={f.file}>{String(f.track).split('/')[0] || '—'} · {f.title || f.file}</li>)}
+									</ul>
+								</div>
+							)}
+							{infoMissing?.note && <p className="text-xs text-slate-500">{infoMissing.note}</p>}
+							{infoRunWhy && <p className="text-xs text-slate-500">{infoRunWhy}</p>}
+						</div>
+						<DialogFooter>
+							<Button variant="outline" className="min-h-11 sm:min-h-9" onClick={() => { setStep(infoIdx); setTracksOpen(true); setStepInfo(null) }}>Show tracks</Button>
+							{info.name === 'Tags and cover' && a.status === 'needs' && (
+								<Button variant="outline" className="min-h-11 sm:min-h-9" onClick={() => { setStepInfo(null); p.openDiscogs() }}>Search Discogs</Button>
+							)}
+							{infoCoverPartial ? (
+								<>
+									{runBtn}
+									<Button className="min-h-11 bg-slate-800 text-white hover:bg-slate-700 sm:min-h-9" disabled={!!p.coverBusy || !!suggest?.busy} onClick={() => { setStepInfo(null); void findArtwork('front') }}>
+										<Sparkles className="size-4" />Find artwork
+									</Button>
+								</>
+							) : runBtn}
+						</DialogFooter>
+					</DialogContent>
+				</Dialog>
+			)}
 
 			{big && (
 				<div role="dialog" aria-modal="true" aria-label="Full-size cover" title="Click or press Escape to close" onClick={() => setBig(null)} className="fixed inset-0 z-50 grid cursor-zoom-out place-items-center bg-slate-900/80 p-8">

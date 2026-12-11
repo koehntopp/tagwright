@@ -169,8 +169,8 @@ def test_fetch_release_asks_for_work_languages(monkeypatch: pytest.MonkeyPatch) 
 	assert musicbrainz.fetch_release('abc') == RAW
 	assert seen['path'] == '/release/abc'
 	assert (
-		seen['inc'] == 'recordings+recording-level-rels+work-rels'
-	)  # without recording-level-rels no languages come back
+		seen['inc'] == ('recordings+recording-level-rels+work-rels+artists+release-groups')
+	)  # without recording-level-rels no languages come back; artists/release-groups name the identification plan
 
 
 def test_fetch_release_failure_is_none_not_no_language(

@@ -70,8 +70,40 @@ export const STATUS = { needs: 'Needs input', ready: 'Incomplete', fixed: 'Fixed
 export type MovePreview = { library: string; album_dir: string; files: { from: string; name: string; exists: boolean }[]; artwork: string[]; problems: string[]; can_move: boolean; stays: string }
 export type CoverItem = { url: string; w: number; h: number; bytes: number }
 export type Covers = { front: CoverItem[]; back: CoverItem[]; leaflet: CoverItem[]; media: CoverItem[]; box?: CoverItem[]; discs?: number[] }
-export type Chip = { tag?: string; text?: string; fmt?: string; pad?: number; fallback?: string }
+export type Chip = { tag?: string; text?: string; fmt?: string; pad?: number; fallback?: string; optional?: boolean }
 export type Tpl = { folders: Chip[][]; disc_folder: Chip[] | null; filename: Chip[] }
+export type IdentifyPlanFile = {
+	path: string
+	relative: string
+	method: 'recording' | 'position' | 'title' | 'unmatched' | string
+	score: number | null
+	recording: string | null
+	fingerprint?: string
+	fp_tagged?: boolean
+	tags: Record<string, string[]>
+	target: string
+}
+export type IdentifyPlan = {
+	kind: string
+	version: number
+	album: string
+	release: { id: string; title: string; artist: string; date: string; releasegroupid: string }
+	confidence: number
+	match: { recording: number; position: number; title: number; unmatched: number; mean_score: number | null }
+	files: IdentifyPlanFile[]
+}
+export type PlanApplyResultEntry = {
+	path: string
+	result: string
+	target?: string
+	changes?: Record<string, string[]>
+	before?: Record<string, string[]>
+	error?: string
+	final?: string
+	mode?: string
+	verified?: boolean
+}
+export type PlanApplyResult = { results: PlanApplyResultEntry[]; failures: number; applied: boolean }
 export type LibraryStatus = {
 	phase: string; message: string; error: string; artists: number; albums: number; tracks: number
 	planned: { from: string; to: string }[]; waiting: number

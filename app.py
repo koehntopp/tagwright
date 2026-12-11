@@ -39,12 +39,22 @@ from starlette.types import Scope
 from library import planner as lib_planner
 from library.scanner import read_tags
 from library.summaries import SummaryStore
-from library.template import INDEXED_TAGS, PALETTE, MissingTag, Template, render_level
+from library.template import (
+	INDEXED_TAGS,
+	PALETTE,
+	MissingTag,
+	Template,
+	render_level,
+	separator_ok,
+	target_string,
+	validate_string_template,
+)
 from library.template import default as default_template
 from library.template import validate as validate_template
 from library.watcher import Library
 from library.watcher import Settings as LibrarySettings
-from pipeline import artwork, layout, logconfig, lrclib
+from pipeline import acoustid as acoustid_api
+from pipeline import artwork, artwork_search, layout, logconfig, lrclib
 from pipeline import discogs as discogs_api
 from pipeline import musicbrainz as mb_api
 from pipeline.audio import Audio, Cover, is_audio, open_audio
@@ -53,11 +63,11 @@ from pipeline.credits import clean_artist, legacy_keys, lost_required, track_tag
 from pipeline.fixtags import DISCOGS_TAG_PREFIXES, artist_names, fix_album
 from pipeline.http import ApiError
 from pipeline.layout import album_dirs, flacs, is_disc_dir
-from pipeline.naming import bliss_album, rename_files
+from pipeline.naming import bliss_album, bliss_name, rename_files
 from pipeline.positions import DISC_HEADING, Positions
 from pipeline.run import only_steps, run_album
 from pipeline.tagio import Tags, channels_from_title, tag, upper_tags
-from pipeline.tools import Context, Stopped
+from pipeline.tools import Context, StepError, Stopped
 
 
 def env_path(name: str) -> Path:
@@ -77,7 +87,7 @@ DATA = env_path('DATA_DIR')  # settings.json, library.db, the MusicBrainz cache
 SETTINGS_FILE = DATA / 'settings.json'
 log = logging.getLogger('app')  # the program's own lines (ADR 0064)
 applog = log  # the same logger, for functions that have a local list called `log`
-KEYS = ('discogs_api_key',)
+KEYS = ('discogs_api_key', 'acoustid_api_key')
 settings: dict = {}
 if SETTINGS_FILE.is_file():
 	settings = json.loads(SETTINGS_FILE.read_text())
@@ -524,7 +534,7 @@ def album_issues(out: dict, tags: list, small_cover: bool) -> list[dict]:
 	if not out['discogs']:
 		issues.append(
 			{
-				'text': 'Add a Discogs release ID before running fixes.',
+				'text': 'Add a Discogs release ID before running fixes — or identify the album by its audio fingerprint.',
 				'action': 'search',
 				'level': 'error',
 			}
@@ -900,6 +910,55 @@ def rebuild_library_art(album: Path) -> None:
 		artwork.rebuild(album)
 
 
+@app.get('/api/artwork/suggest')
+def artwork_suggest(path: str) -> dict:
+	"""Cover candidates from every source the album's tags can reach, score-ranked (ADR 0124).
+	Downloads happen to measure and dedupe; nothing is embedded until the owner picks one."""
+	album = safe(path)
+	files = flacs(album)
+	if not files:
+		raise HTTPException(422, f'no audio files in {album.name}')
+	try:
+		return artwork_search.find_candidates(album, files, MAX_COVER)
+	except ApiError as e:
+		raise HTTPException(e.status, e.message) from e
+	except StepError as e:
+		raise HTTPException(502, str(e)) from e
+
+
+@app.post('/api/artwork/apply')
+async def artwork_apply(body: dict) -> dict:
+	"""Embed one suggested candidate the owner picked ({path, url, kind?, type?, disc?}); the usual cover
+	write path applies it, so library sidecars rebuild too (ADR 0124)."""
+	if job['state'] == 'running':
+		raise HTTPException(409, 'a job is running')
+	album = safe(str(body.get('path', '')))
+	url = str(body.get('url', ''))
+	if not url:
+		raise HTTPException(400, 'url is required')
+	kind = str(body.get('kind') or 'front')
+	type_ = body.get('type')
+	disc = body.get('disc')
+	try:
+		pic = artwork_search.fetch_candidate(url, kind, MAX_COVER)
+	except (ApiError, ValueError, OSError) as e:
+		raise HTTPException(502, f'could not fetch that artwork: {e}') from e
+	if not type_:
+		type_ = artwork.FRONT if str(kind) == 'front' else artwork.BACK
+	type_ = int(type_)
+	if type_ == artwork.FRONT and not disc:
+		embed_cover(album, pic)
+	else:
+		if type_ != artwork.FRONT:
+			pic.type = type_
+		pics = [] if type_ == artwork.FRONT else artwork.read(album, disc).get(type_, [])
+		pics.append(pic)
+		artwork.write(album, type_, pics, disc)
+	rebuild_library_art(album)
+	log.info('artwork applied from %s: %s', url, album.name)
+	return fresh_summary(album)
+
+
 @app.put('/api/cover')
 async def set_cover(
 	path: str,
@@ -1118,6 +1177,77 @@ def worker(paths: list[Path], ctx: Context, only: str = '') -> None:
 		)
 
 
+@app.post('/api/acoustid/identify')
+def acoustid_identify(body: dict) -> dict:
+	"""Identify one album folder through AcoustID + MusicBrainz; returns the plan, writes nothing (ADR 0122)."""
+	path = safe(str(body.get('path', '')))
+	files = flacs(path)
+	if not files:
+		raise HTTPException(422, f'no audio files in {path.name}')
+	try:
+		return acoustid_api.build_plan(path, files, INGEST if in_library(path) else ROOT)
+	except ApiError as e:
+		raise HTTPException(e.status, e.message) from e
+	except StepError as e:
+		raise HTTPException(502, str(e)) from e
+
+
+@app.post('/api/plan/apply')
+def plan_apply(body: dict) -> dict:
+	"""Apply a reviewed identify plan: dry-run unless {apply: true}; every outcome is journalled (ADR 0122)."""
+	plan = body.get('plan')
+	if not isinstance(plan, dict) or plan.get('kind') != 'tagwright-plan':
+		raise HTTPException(400, 'not a tagwright-plan')
+	if job['state'] == 'running':
+		raise HTTPException(409, 'a job is already running')
+	return acoustid_api.apply_plan(
+		plan, (ROOT, INGEST), apply=bool(body.get('apply')), journal_path=DATA / 'journal.jsonl'
+	)
+
+
+@app.get('/api/organize/scan')
+def organize_scan(path: str = '') -> dict:
+	"""Albums under `path` (default: the staging folder) that are not in the organized layout:
+	unidentified (no album artist/album in the tags), misplaced, or misnamed (ADR 0122)."""
+	base = safe(path) if path else ROOT
+	if in_library(base):
+		base = INGEST
+	albums = []
+	for album in album_dirs(base):
+		files = flacs(album)
+		if not files:
+			continue
+		problems: list[str] = []
+		expect_album = ''
+		for f in files:
+			tags = upper_tags(open_audio(f))
+			if not expect_album:
+				expect_album = bliss_album(tags)
+			name = bliss_name(tags)
+			if name is None:
+				if 'unidentified: title, track or disc number missing' not in problems:
+					problems.append('unidentified: title, track or disc number missing')
+			elif Path(name).stem + f.suffix.lower() != f.name:
+				if 'misnamed files' not in problems:
+					problems.append('misnamed files')
+		if not expect_album:
+			problems.append('unidentified: album artist or album missing')
+		else:
+			rel = album.relative_to(base).as_posix()
+			if rel != expect_album:
+				problems.append(f'misplaced: {rel} is not {expect_album}')
+		if problems:
+			albums.append(
+				{
+					'path': str(album),
+					'relative': album.relative_to(base).as_posix(),
+					'files': len(files),
+					'problems': problems,
+				}
+			)
+	return {'base': str(base), 'albums': albums, 'count': len(albums)}
+
+
 @app.post('/api/run')
 def run(body: dict) -> dict:
 	"""Body: {path} for one album or {paths: [...]} for a queue (the UI starts one album at a time); an optional
@@ -1185,11 +1315,16 @@ def library_settings() -> LibrarySettings:
 		except TypeError, ValueError:
 			return default
 
+	separator = cfg.get('separator', '_')
+	ts = cfg.get('template_string', '')
 	return LibrarySettings(
 		apply=bool(cfg.get('apply', True)),
 		cooldown=number('cooldown', 60.0),
 		interval=number('interval', 120.0),
 		sweep_hours=number('sweep_hours', 24.0),
+		separator=separator if separator_ok(separator) else '_',
+		template_string=ts if isinstance(ts, str) and not validate_string_template(ts) else '',
+		template_mode='string' if cfg.get('template_mode') == 'string' else 'chips',
 		template=template,
 	)
 
@@ -1201,10 +1336,12 @@ def file_name(t: Tags, suffix: str = '.flac') -> str | None:
 	"""The file name the layout gives a file (the bliss name with the default template), or None while a tag it
 	needs is empty. The Filenames step and every rename use it, so they agree with the watcher (ADR 0038)."""
 	try:
-		stem = render_level(
-			library_settings().template.filename, {k: tag(t, k) for k in INDEXED_TAGS}
-		)
-	except MissingTag:
+		cfg = library_settings()
+		tags = {k: tag(t, k) for k in INDEXED_TAGS}
+		if cfg.template_mode == 'string' and cfg.template_string:
+			return target_string(cfg.template_string, tags, suffix, cfg.separator).filename
+		stem = render_level(cfg.template.filename, tags, separator=cfg.separator)
+	except MissingTag, ValueError:
 		return None
 	return f'{stem}{suffix}' if stem else None
 
@@ -1216,6 +1353,9 @@ def library_json() -> dict:
 		'cooldown': cfg.cooldown,
 		'interval': cfg.interval,
 		'sweep_hours': cfg.sweep_hours,
+		'separator': cfg.separator,
+		'template_string': cfg.template_string,
+		'template_mode': cfg.template_mode,
 		'template': cfg.template.to_dict(),
 		'default_template': default_template().to_dict(),
 		'palette': [{'key': k, 'label': v} for k, v in PALETTE.items()],
@@ -1238,6 +1378,24 @@ def parse_library(body: dict) -> dict:
 		if not lo <= value <= hi:
 			raise HTTPException(400, f'{key} must be between {lo} and {hi}')
 		out[key] = value
+	separator = body.get('separator', old.get('separator', '_'))
+	if not separator_ok(separator):
+		raise HTTPException(400, 'separator must be 1-3 characters without / \\ : * ? " < > |')
+	out['separator'] = separator
+	if 'template_string' in body:
+		ts = body['template_string']
+		if not isinstance(ts, str):
+			raise HTTPException(400, 'the naming template must be text')
+		ts_errors = validate_string_template(ts)
+		if ts_errors:
+			raise HTTPException(400, 'Naming template: ' + '; '.join(ts_errors))
+		out['template_string'] = ts
+	elif old.get('template_string'):
+		out['template_string'] = old['template_string']
+	mode = body.get('template_mode', old.get('template_mode', 'chips'))
+	if mode not in ('chips', 'string'):
+		raise HTTPException(400, 'template_mode must be chips or string')
+	out['template_mode'] = mode
 	if 'template' in body:
 		try:
 			template = Template.from_dict(body['template'])
@@ -1299,7 +1457,19 @@ def preview_library(body: dict) -> dict:
 		template = Template.from_dict(body.get('template') or {})
 	except (KeyError, TypeError, ValueError, AttributeError) as e:
 		raise HTTPException(400, 'the template is malformed') from e
-	return library.preview(template, body.get('album'))
+	separator = body.get('separator', '_')
+	ts = body.get('template_string', '')
+	if not isinstance(ts, str):
+		ts = ''
+	ts_errors = validate_string_template(ts)
+	if ts_errors:
+		return {'errors': ts_errors, 'warnings': [], 'album': '', 'album_dir': '', 'files': []}
+	return library.preview(
+		template,
+		body.get('album'),
+		separator if separator_ok(separator) else '_',
+		ts if body.get('template_mode') == 'string' else '',
+	)
 
 
 def nfs_source(fields: list[str]) -> str:
@@ -1438,15 +1608,19 @@ def move_plan(path: Path) -> tuple[dict, list[lib_planner.Move]]:
 			problems.append(f'{f.name} cannot be read: {error}')
 		else:
 			items.append(lib_planner.Item(PurePosixPath(str(f)), tags))
-	template = library_settings().template
+	cfg = library_settings()
+	template = cfg.template
 
 	def has_disc_dirs(album_dir: tuple[str, ...]) -> bool:
 		d = INGEST.joinpath(*album_dir)
 		return d.is_dir() and any(is_disc_dir(x.name) for x in d.iterdir() if x.is_dir())
 
-	plan = lib_planner.plan(items, template, has_disc_dirs)
+	ts = cfg.template_string if cfg.template_mode == 'string' else ''
+	plan = lib_planner.plan(
+		items, template, has_disc_dirs, separator=cfg.separator, template_string=ts
+	)
 	problems += [f'{p.path.name}: {p.reason}' for p in [*plan.unplaced, *plan.skipped]]
-	depth = len(template.folders)
+	depth = len(plan.moves[0].dst.parts) - 1 if ts and plan.moves else len(template.folders)
 	album_dir = ''
 	for m in plan.moves:
 		album_dir = album_dir or '/'.join(m.dst.parts[:depth])
@@ -1591,6 +1765,9 @@ raw_releases: dict[
 
 
 discogs_api.configure(lambda: settings.get('discogs_api_key', ''))
+acoustid_api.configure(
+	lambda: os.environ.get('ACOUSTID_API_KEY', '') or settings.get('acoustid_api_key', '')
+)
 
 
 def discogs(path: str, **params: str | int) -> dict:

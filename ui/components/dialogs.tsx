@@ -18,7 +18,7 @@ type Shell = { open: boolean; onClose: () => void; title: React.ReactNode; wide?
 // True while a job runs; lets a dialog drop a stale 'a job is running' error once the job is over.
 export const JobRunning = createContext(false)
 
-export function Shell({ open, onClose, title, wide = 'sm:max-w-[40rem]', err, save, saveLabel = 'Save', saveDisabled, danger, cancelLabel = 'Cancel', children, header, dirty }: Shell) {
+export function Shell({ open, onClose, title, wide = 'sm:max-w-[40rem]', err, save, saveLabel = 'Save', saveDisabled, danger, cancelLabel = 'Cancel', onCancel, children, header, dirty }: Shell & { onCancel?: () => void }) {
 	const running = useContext(JobRunning)
 	if (err === 'a job is running' && !running) err = ''
 	return (
@@ -32,7 +32,7 @@ export function Shell({ open, onClose, title, wide = 'sm:max-w-[40rem]', err, sa
 				{err && <p className="mt-2 text-sm text-rose-600">{err}</p>}
 				<DialogFooter className="mt-4">
 					{dirty && <span className="mr-auto self-center text-sm font-medium text-amber-600">Unsaved changes: Save keeps them, Cancel discards them.</span>}
-					<Button variant="outline" size="sm" onClick={onClose}>{cancelLabel}</Button>
+					<Button variant="outline" size="sm" onClick={onCancel ?? onClose}>{cancelLabel}</Button>
 					{save && <Button size="sm" className={`${danger ? 'bg-rose-600 text-white hover:bg-rose-700' : 'bg-slate-800 text-white hover:bg-slate-700'} ${dirty ? 'ring-2 ring-amber-400 ring-offset-2' : ''}`} disabled={saveDisabled} onClick={save}>{saveLabel}</Button>}
 				</DialogFooter>
 			</DialogContent>
@@ -91,7 +91,7 @@ export function SettingsDialog({ open, onClose, saved }: { open: boolean; onClos
 	}, [open])
 	const save = async () => {
 		try {
-			await post('/api/settings', { ...f, library: { apply: lib.apply, cooldown: +lib.cooldown, interval: +lib.interval, sweep_hours: lib.sweep_hours, template: lib.template } })
+			await post('/api/settings', { ...f, library: { apply: lib.apply, cooldown: +lib.cooldown, interval: +lib.interval, sweep_hours: lib.sweep_hours, separator: lib.separator ?? '_', template_string: lib.template_string ?? '', template_mode: lib.template_mode ?? 'chips', template: lib.template } })
 			toast.success('Settings saved'); onClose(); saved()
 		} catch (e: any) { setErr(e.message) }
 	}
@@ -103,7 +103,7 @@ export function SettingsDialog({ open, onClose, saved }: { open: boolean; onClos
 				<div className="space-y-3">
 					<Field label="Staging folder" help="Albums to fix are read from here. Set with STAGING_FOLDER."><div className="rounded-md border bg-muted/40 px-3 py-2 font-mono text-sm">{s.input_source || s.input}</div></Field>
 					<Field label="Library folder" help="Fixed albums are placed here in the library layout, and a watcher keeps this folder in that layout (see the Library tab). Set with LIBRARY_FOLDER."><div className="rounded-md border bg-muted/40 px-3 py-2 font-mono text-sm">{s.output_source || s.output}</div></Field>
-					<Field label="Minimum cover size (pixels)" help="An album whose cover is smaller than this on either side, or has none, cannot be moved to the library. 0 turns the check off."><Input type="number" min={0} max={20000} step={50} className="w-40 font-mono" value={f.min_cover} onChange={set('min_cover')} /></Field>
+					<Field label="Minimum cover size (pixels)" help="An album whose cover is smaller than this on either side, or has none, cannot be moved to the library. Default 1400; 0 turns the check off."><Input type="number" min={0} max={20000} step={50} className="w-40 font-mono" value={f.min_cover} onChange={set('min_cover')} /></Field>
 					<Field label="Maximum cover size (pixels)" help="A cover larger than this on either side is scaled down to it: when you upload or fetch one, and by Run fixes. Default 1500."><Input type="number" min={100} max={20000} step={50} className="w-40 font-mono" value={f.max_cover} onChange={set('max_cover')} /></Field>
 					<label className="flex items-start gap-2 text-sm">
 						<input type="checkbox" className="mt-1" checked={!!f.delete_after_move} onChange={e => setF({ ...f, delete_after_move: e.target.checked })} />
@@ -196,10 +196,10 @@ export function LyricsEdit({ target, onClose, done }: { target: { path: string; 
 
 const KTRACK: [string, string, string][] = [['disc', 'Disc', 'w-14'], ['track', 'Track', 'w-14'], ['title', 'Title', 'min-w-40'], ['artist', 'Artist', 'min-w-32'], ['subtitle', 'Disc subtitle', 'min-w-28']]
 
-export function TagEditor({ a, tab, reload, onClose, done, begin, openLyrics, openDiscogs, openMb }: {
+export function TagEditor({ a, tab, reload, onClose, done, begin, openLyrics, openDiscogs, openMb, openIdentify }: {
 	a: Album | null; tab: string; reload: number; onClose: () => void; done: (path: string) => void
 	begin: (path: string, steps: string[]) => () => void  // marks pipeline steps as working while the save runs; returns the end call
-	openLyrics: (path: string, file: string) => void; openDiscogs: () => void; openMb: () => void
+	openLyrics: (path: string, file: string) => void; openDiscogs: () => void; openMb: () => void; openIdentify?: () => void
 }) {
 	const [d, setD] = useState<any>(null), [fields, setFields] = useState<Record<string, string>>({}), [tracks, setTracks] = useState<any[]>([]), [t, setT] = useState('album'), [err, setErr] = useState('')
 	const [mbSort, setMbSort] = useState('')  // the MusicBrainz sort name of the album artist (ADR 0112)
@@ -308,6 +308,15 @@ export function TagEditor({ a, tab, reload, onClose, done, begin, openLyrics, op
 								</div>
 							</Field>
 						</div>
+						{openIdentify && !d.discogs_id && !mbid && (
+							<p className="text-sm text-slate-600">
+								No release IDs yet?{' '}
+								<button type="button" className="font-medium text-sky-700 underline" onClick={openIdentify}>
+									Identify by fingerprint
+								</button>{' '}
+								instead of searching by the current tags.
+							</p>
+						)}
 					</div>
 				)}
 				{t === 'tracks' && <TrackTable rows={tracks} setRows={setTracks} openLyrics={file => openLyrics(a.path, file)} />}

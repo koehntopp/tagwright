@@ -27,12 +27,48 @@ log = logging.getLogger(__name__)
 MAX_LISTED = 200  # problems and planned moves kept for the UI
 
 
+def _example_items() -> list[Item]:
+	"""A synthetic two-disc album for the preview when the library has no albums yet (ADR 0142)."""
+	base = {
+		'ALBUMARTIST': 'The Example Band',
+		'ARTIST': 'The Example Band',
+		'ALBUMARTISTSORT': 'Example Band, The',
+		'ALBUM': 'An Example Album',
+		'VERSION': '2024 Remaster',
+		'ALBUM_EDITION': 'Deluxe Edition',
+		'ALBUM_FORMAT': 'CD',
+		'CATALOGNUMBER': 'EX-1234',
+		'DATE': '2024-03-01',
+		'ORIGINALDATE': '2024-03-01',
+		'DISCTOTAL': '2',
+		'TOTALDISCS': '2',
+		'DISCSUBTITLE': '',
+	}
+	return [
+		Item(
+			PurePosixPath('example/disc1track1.flac'),
+			{**base, 'DISCNUMBER': '1', 'TRACKNUMBER': '1', 'TITLE': 'Example Song'},
+		),
+		Item(
+			PurePosixPath('example/disc1track2.flac'),
+			{**base, 'DISCNUMBER': '1', 'TRACKNUMBER': '2', 'TITLE': 'Second Song'},
+		),
+		Item(
+			PurePosixPath('example/disc2track1.flac'),
+			{**base, 'DISCNUMBER': '2', 'TRACKNUMBER': '1', 'TITLE': 'Third Song'},
+		),
+	]
+
+
 @dataclass(frozen=True)
 class Settings:
 	apply: bool = True  # move files; off = report only
 	cooldown: float = 60.0  # seconds without any change before an album is acted on
 	interval: float = 120.0  # seconds between quick passes
 	sweep_hours: float = 24.0  # a full pass (stats every file) at least this often
+	separator: str = '_'  # between adjacent tag values, and inside them (ADR 0139)
+	template_string: str = ''  # string naming template (ADR 0143)
+	template_mode: str = 'chips'  # 'chips' | 'string': which naming renders (ADR 0145)
 	template: Template = field(default_factory=default)
 
 
@@ -205,7 +241,13 @@ class Library:
 
 		items = index.items()
 		discs = planner.album_dirs_with_discs(i.path for i in items)
-		plan = planner.plan(items, cfg.template, lambda d: d in discs)
+		plan = planner.plan(
+			items,
+			cfg.template,
+			lambda d: d in discs,
+			separator=cfg.separator,
+			template_string=cfg.template_string if cfg.template_mode == 'string' else '',
+		)
 		unreadable = index.errors()
 		unplaced = [Problem(PurePosixPath(p), f'unreadable: {e}') for p, e in unreadable.items()]
 		unplaced += [u for u in plan.unplaced if str(u.path) not in unreadable]
@@ -342,9 +384,16 @@ class Library:
 			self._wake.clear()
 
 	# --- helpers for the web layer
-	def preview(self, template: Template, album: str | None = None) -> dict:
+	def preview(
+		self,
+		template: Template,
+		album: str | None = None,
+		separator: str = '_',
+		template_string: str = '',
+	) -> dict:
 		"""What the template would do with one album of the library (nothing is changed): the album folder the
-		files get and each file's name below it. Without `album` the first folder that has a placeable file is used."""
+		files get and each file's name below it. Without `album` the first folder that has a placeable file is used.
+		With no albums in the library yet, a synthetic example album is previewed instead (ADR 0142)."""
 		errors, warnings = validate(template)
 		out: dict = {
 			'errors': errors,
@@ -353,7 +402,34 @@ class Library:
 			'album_dir': '',
 			'files': [],
 		}
-		if errors or self._index is None:
+		if errors:
+			return out
+		items = self._index.items() if self._index is not None else []
+		if not items:
+			plan = planner.plan(
+				_example_items(), template, separator=separator, template_string=template_string
+			)
+			depth = (
+				len(plan.moves[0].dst.parts) - 1
+				if template_string and plan.moves
+				else len(template.folders)
+			)
+			files = [
+				{
+					'from': str(m.src),
+					'to': str(m.dst),
+					'name': '/'.join(m.dst.parts[depth:]),
+					'problem': '',
+				}
+				for m in plan.moves
+			]
+			files += [
+				{'from': str(p.path), 'to': '', 'name': '', 'problem': p.reason}
+				for p in [*plan.unplaced, *plan.skipped]
+			]
+			out['album'] = 'Example'
+			out['album_dir'] = '/'.join(plan.moves[0].dst.parts[:depth]) if plan.moves else ''
+			out['files'] = files
 			return out
 		by_dir: dict[str, list[Item]] = {}
 		for i in self._index.items():
@@ -361,16 +437,27 @@ class Library:
 		candidates = [album] if album in by_dir else sorted(by_dir)
 		choice, plan = '', planner.Plan()
 		for d in candidates:
-			p = planner.plan(by_dir[d], template)
+			p = planner.plan(
+				by_dir[d], template, separator=separator, template_string=template_string
+			)
 			if p.moves or p.in_place:
 				choice, plan = d, p
 				break
 		else:
 			choice = candidates[0] if candidates else ''
-			plan = planner.plan(by_dir.get(choice, []), template)
+			plan = planner.plan(
+				by_dir.get(choice, []),
+				template,
+				separator=separator,
+				template_string=template_string,
+			)
 		wanted = {str(m.src): m.dst for m in plan.moves}
 		problems = {str(p.path): p.reason for p in [*plan.unplaced, *plan.skipped]}
-		depth = len(template.folders)
+		depth = (
+			len(plan.moves[0].dst.parts) - 1
+			if template_string and plan.moves
+			else len(template.folders)
+		)
 		sample = by_dir.get(choice, [])
 		files = []
 		for i in sample[:30]:

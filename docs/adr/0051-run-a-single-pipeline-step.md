@@ -1,6 +1,6 @@
 # ADR 0051: A double click on a pipeline step runs only that step
 
-- **Status**: Accepted
+- **Status**: Accepted (partial/open steps open their details with the individual fix instead: [0133](0133-step-details-and-individual-fix.md))
 - **Date**: 2026-11-12
 - **Supersedes in part**: [0036](0036-standalone-pipeline-package.md) (the six steps are always one run, none skipped)
 

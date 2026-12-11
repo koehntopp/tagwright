@@ -511,6 +511,19 @@ class TestWatcher:
 			'Disc 2/02_02_Song_2.flac',
 		]
 
+	def test_the_preview_falls_back_to_an_example_when_the_library_is_empty(
+		self, lib_root: Path, tmp_path: Path
+	) -> None:
+		lib = library(lib_root, tmp_path, Clock(), apply=False)
+		p = lib.preview(default())
+		assert p['album'] == 'Example'
+		assert p['album_dir'] == 'The_Example_Band/An_Example_Album_2024_Remaster'
+		assert [f['name'] for f in p['files']] == [
+			'Disc 1/01_01_Example_Song.flac',
+			'Disc 1/01_02_Second_Song.flac',
+			'Disc 2/02_01_Third_Song.flac',
+		]
+
 	def test_the_plan_agrees_with_the_planner_module(
 		self, make_flac: MakeFlac, lib_root: Path, tmp_path: Path
 	) -> None:
