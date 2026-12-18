@@ -16,6 +16,7 @@ What changed for people who use Tagwright, newest first. Every functional change
 
 ### Fixed
 
+- The tag editor keeps what you typed when another save finishes while it is open. Before, saving one album and then editing the next one right away could reload the editor from the files and drop the typed value: a new **Media** (Album Format) was not saved, so `VERSION`, the new folder name and the library folder kept the old format [0014, 0117].
 - Opening the tag editor again on an album fills an empty Sort Album Artist and offers the MusicBrainz sort name (Use it) again. Before, only the first opening did, until the page was reloaded [0117, 0118].
 - Saving the tag editor writes Sort Album Artist to every track when some tracks lack it. Before, an unedited value (taken from the first track) was not saved, so **No sort artist** stayed [0116].
 

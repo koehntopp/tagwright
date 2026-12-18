@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { Pencil } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
@@ -204,12 +204,26 @@ export function TagEditor({ a, tab, reload, onClose, done, begin, openLyrics, op
 	const [d, setD] = useState<any>(null), [fields, setFields] = useState<Record<string, string>>({}), [tracks, setTracks] = useState<any[]>([]), [t, setT] = useState('album'), [err, setErr] = useState('')
 	const [mbSort, setMbSort] = useState('')  // the MusicBrainz sort name of the album artist (ADR 0112)
 	const [mbState, setMbState] = useState<'' | 'loading' | 'failed'>(''), [mbTry, setMbTry] = useState(0)
+	// The files are read again while the editor is open when any save finishes (also another album's) or the watcher
+	// moves this album. Unsaved edits survive that reload: only Save or Cancel ends them (ADR 0117).
+	const now = useRef({ d, fields, tracks }), seen = useRef({ open: false, reload })
+	now.current = { d, fields, tracks }
 	useEffect(() => {
-		if (!a) return
+		if (!a) { seen.current.open = false; return }
+		const keep = seen.current.open && seen.current.reload !== reload  // a reload, not a new opening
+		seen.current = { open: true, reload }
 		let live = true
 		api('/api/tags?path=' + encodeURIComponent(a.path)).then(r => {
 			if (!live) return
-			setD(r); setFields({ ...r.fields }); setTracks(r.tracks.map((x: any) => ({ ...x }))); setErr('')
+			const fresh = { ...r.fields }, list = r.tracks.map((x: any) => ({ ...x })), old = now.current
+			if (keep && old.d) {
+				Object.keys(old.fields).forEach(k => { if (old.fields[k].trim() !== (old.d.fields[k] ?? '')) fresh[k] = old.fields[k] })
+				list.forEach((x: any, i: number) => {
+					const mine = old.tracks.find((y: any) => y.file === x.file), was = old.d.tracks.find((y: any) => y.file === x.file)
+					if (mine && was && KTRACK.some(([k]) => mine[k] !== was[k])) list[i] = { ...x, ...Object.fromEntries(KTRACK.map(([k]) => [k, mine[k]])) }
+				})
+			}
+			setD(r); setFields(fresh); setTracks(list); setErr('')
 		}, e => { toast.error(e.message); onClose() })
 		return () => { live = false }
 	}, [a?.path, reload])  // eslint-disable-line react-hooks/exhaustive-deps
